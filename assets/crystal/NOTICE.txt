@@ -1,0 +1,7 @@
+Crystal SVG icons by Everaldo Coelho and KDE contributors. Used under the GNU Lesser General Public License. The selected PNGs are unchanged and were renamed for this project.
+
+Source package:
+https://www.sourceware.org/pub/cygwin/x86_64/release/kdelibs3/crystalsvg-icons/crystalsvg-icons-3.5.10-11.tar.xz
+
+KDE 3.5.10 source:
+https://download.kde.org/Attic/kde/3.5.10/src/kdelibs-3.5.10.tar.bz2

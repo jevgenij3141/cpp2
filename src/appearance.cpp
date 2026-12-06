@@ -1,0 +1,232 @@
+#include "window.h"
+#include "widgets.h"
+#include "icons.h"
+
+namespace {
+constexpr const char *themes[]{"System", "Light", "Dark", "Classic", "XP", "Pascal", nullptr};
+
+constexpr const char *iconPacks[]{"System", "Crystal SVG", "Windows 95", "Windows 98", "Windows ME", nullptr};
+
+constexpr const char *treeStyle = R"(
+.form-canvas { background-color: alpha(currentColor, 0.06); }
+.form-control { outline: 1px dashed alpha(currentColor, 0.30); outline-offset: -1px; }
+.form-control.chosen { outline: 2px solid #3888dd; outline-offset: -1px; }
+.form-resizer { opacity: 0; }
+.form-control.chosen .form-resizer { opacity: 1; background: #3888dd; border: 1px solid #dfeeff; }
+.project-tree { padding: 4px 8px; }
+button { border-radius: 0; }
+.classic-panel-header { padding: 1px 4px; }
+.classic-panel-header > button { min-height: 0; padding: 2px 6px; }
+.sidebar-section-header > button { min-width: 16px; padding-left: 3px; padding-right: 3px; }
+.project-rail > button {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+}
+.project-rail > button:hover { background-color: alpha(currentColor, 0.14); }
+.project-rail > button:not(:checked) > image { opacity: 0.72; }
+.project-search-file {
+    background-color: alpha(currentColor, 0.07);
+    padding: 4px 6px;
+}
+.workbench-toolbar > button:not(:hover):not(:active):not(:focus-visible),
+.workbench-toolbar > button:disabled {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+}
+.project-tree button.project-file { min-height: 24px; padding: 3px 6px 3px 25px; border-color: transparent; background: transparent; box-shadow: none; }
+.project-tree .project-folder > box > title { padding: 3px 5px; min-height: 24px; }
+.project-tree .project-folder > box > title > expander {
+    min-width: 12px;
+    min-height: 12px;
+    margin: 5px 3px 5px 0;
+    border: 1px solid alpha(currentColor, 0.52);
+    border-radius: 2px;
+    -gtk-icon-source: -gtk-icontheme("list-add-symbolic");
+    -gtk-icon-size: 10px;
+    -gtk-icon-transform: none;
+}
+.project-tree .project-folder > box > title > expander:checked {
+    -gtk-icon-source: -gtk-icontheme("list-remove-symbolic");
+}
+.project-tree .project-branch { border-left: 1px solid alpha(currentColor, 0.22); padding-left: 4px; }
+.project-tree button.current-file { background: alpha(currentColor, 0.14); font-weight: bold; }
+.project-tree button.project-file:hover { background: alpha(currentColor, 0.10); }
+)";
+
+constexpr const char *xpStyle = R"(
+window, window.background, menubar, notebook, notebook > header {
+    background-color: #ece9da;
+    color: #1f3450;
+}
+button {
+    background: linear-gradient(to bottom, #ffffff, #e5edf8);
+    border: 1px solid #7896be;
+    color: #1f3450;
+}
+button:hover { background: linear-gradient(to bottom, #ffffff, #cbdffb); border-color: #4c7cb4; }
+button:active { background: #c5d9f4; }
+button:disabled { color: #727f8c; background: #e6e8eb; }
+notebook tab:checked { background: #fffaf0; box-shadow: inset 0 2px #d59331; }
+menubar > item:hover, row:selected { background-color: #316fc0; color: #ffffff; }
+popover > contents, textview, textview text, list, entry { background-color: #fffefa; color: #1f3450; }
+textview text selection { background-color: #316fc0; color: #ffffff; }
+paned > separator { background-color: #c6cbd0; }
+)";
+
+constexpr const char *classicStyle = R"(
+window, window.background, menubar, notebook, notebook > header {
+    background-color: #dcd9cc;
+    color: #222939;
+}
+button, menubar > item, notebook tab {
+    border-radius: 0;
+    color: #222939;
+}
+button, notebook tab {
+    background: #e4e1d6;
+    border: 1px solid;
+    border-color: #fffdf3 #878477 #878477 #fffdf3;
+    box-shadow: none;
+}
+button:hover { background: #eeebdf; }
+button:active { background: #cbc8bb; border-color: #878477 #fffdf3 #fffdf3 #878477; }
+button:disabled { color: #6c6c65; background: #d9d6ca; }
+menubar > item:hover, row:selected {
+    background-color: #293d83;
+    color: #ffffff;
+}
+popover > contents, textview, textview text, list, entry {
+    color: #222939;
+    background-color: #fffdf5;
+}
+textview text selection { background-color: #304891; color: #ffffff; }
+paned > separator { background-color: #b9b6a8; }
+)";
+constexpr const char *pascalStyle = R"(
+window, window.background, menubar, notebook > header {
+    background-color: #111b46;
+    color: #d7edff;
+}
+menubar > item:hover, menubar > item:selected {
+    background-color: #8fe6ed;
+    color: #101943;
+}
+button { background-color: #243b74; color: #e3f6ff; border-color: #5679a0; }
+button:hover { background-color: #35598e; }
+notebook tab:checked { box-shadow: inset 0 -2px #8fe6ed; color: #fff272; }
+textview.code-editor, textview.code-editor text,
+textview.workbench-terminal, textview.workbench-terminal text {
+    background-color: #07196b;
+    color: #e8f4ff;
+    caret-color: #fff272;
+}
+textview.code-editor text selection, textview.workbench-terminal text selection {
+    background-color: #8fe6ed;
+    color: #101943;
+}
+paned > separator { background-color: #456596; }
+)";
+
+QByteArray panelHeaderStyle(const QString &theme) {
+    const char *start = "alpha(currentColor, 0.15)";
+    const char *end = "alpha(currentColor, 0.04)";
+    const char *text = "inherit";
+    if (theme == "Light") {
+        start = "#d7e5f4"; end = "#f3f6fa"; text = "#223753";
+    } else if (theme == "Dark") {
+        start = "#344658"; end = "#272c35"; text = "#eff5fc";
+    } else if (theme == "Classic") {
+        start = "#273976"; end = "#6179a5"; text = "#ffffff";
+    } else if (theme == "XP") {
+        start = "#2156a4"; end = "#397dc3"; text = "#ffffff";
+    } else if (theme == "Pascal") {
+        start = "#264789"; end = "#111b46"; text = "#a6efff";
+    }
+    return QString(".classic-panel-header { background-image: linear-gradient(to right, %1, %2);"
+                   " color: %3; }\n").arg(start, end, text).toUtf8();
+}
+
+}
+
+void Window::applyAppearance() {
+    const auto theme = projectValue("appearance/theme", "System").toString();
+    auto *display = gtk_widget_get_display(window_);
+    auto *gtkSettings = gtk_settings_get_for_display(display);
+    if (theme == "System") {
+        gtk_settings_reset_property(gtkSettings, "gtk-theme-name");
+        gtk_settings_reset_property(gtkSettings, "gtk-application-prefer-dark-theme");
+    } else {
+        g_object_set(gtkSettings, "gtk-theme-name", "Adwaita",
+                     "gtk-application-prefer-dark-theme", (theme == "Dark" || theme == "Pascal"), nullptr);
+    }
+    if (!appearanceStyle_) {
+        appearanceStyle_ = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(appearanceStyle_),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    const int size = qBound(8, projectValue("appearance/editorFontSize", 11).toInt(), 28);
+    auto css = QString("textview.code-editor { font-size: %1pt; }\n").arg(size).toUtf8();
+    if (theme == "Classic") css += classicStyle;
+    if (theme == "XP") css += xpStyle;
+    if (theme == "Pascal") css += pascalStyle;
+    css += treeStyle;
+    css += panelHeaderStyle(theme);
+    gtk_css_provider_load_from_string(appearanceStyle_, css.constData());
+    const auto lineNumbers = projectValue("appearance/lineNumbers", true).toBool();
+    for (const auto &editor : editors_) {
+        editor->setLineNumbers(lineNumbers);
+        editor->setPascalPalette(theme == "Pascal");
+    }
+    const auto pack = projectValue("appearance/iconPack", "System").toString();
+    if (iconPack_ != pack) {
+        iconPack_ = pack;
+        icons::refresh(window_, iconPack_);
+        for (const auto &panel : panels_)
+            if (panel.floating) icons::refresh(panel.floating, iconPack_);
+    }
+}
+
+void Window::appearanceSettings() {
+    using namespace widgets;
+    auto *form = box(GTK_ORIENTATION_VERTICAL, 9);
+    auto *theme = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(themes));
+    const auto savedTheme = projectValue("appearance/theme", "System").toString();
+    for (guint i = 0; themes[i]; ++i) {
+        if (savedTheme == QLatin1String(themes[i])) {
+            gtk_drop_down_set_selected(theme, i);
+            break;
+        }
+    }
+    append(form, label("Theme"));
+    append(form, GTK_WIDGET(theme));
+    auto *pack = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(iconPacks));
+    for (guint i = 0; iconPacks[i]; ++i) {
+        if (iconPack_ == QLatin1String(iconPacks[i])) {
+            gtk_drop_down_set_selected(pack, i);
+            break;
+        }
+    }
+    append(form, label("Icon set"));
+    append(form, GTK_WIDGET(pack));
+    append(form, label("Editor font size (pt)"));
+    auto *font = GTK_SPIN_BUTTON(gtk_spin_button_new_with_range(8, 28, 1));
+    gtk_spin_button_set_value(font, projectValue("appearance/editorFontSize", 11).toInt());
+    append(form, GTK_WIDGET(font));
+    auto *numbers = GTK_CHECK_BUTTON(gtk_check_button_new_with_label("Show line numbers"));
+    gtk_check_button_set_active(numbers, projectValue("appearance/lineNumbers", true).toBool());
+    append(form, GTK_WIDGET(numbers));
+    modal(GTK_WINDOW(window_), "Appearance", form, {{"_Cancel", GTK_RESPONSE_CANCEL}, {"_Apply", GTK_RESPONSE_ACCEPT}},
+        [this, theme, pack, font, numbers](int response) {
+            if (response != GTK_RESPONSE_ACCEPT) return;
+            const auto index = gtk_drop_down_get_selected(theme);
+            if (index < G_N_ELEMENTS(themes) - 1) setProjectValue("appearance/theme", QString::fromLatin1(themes[index]));
+            const auto selectedPack = gtk_drop_down_get_selected(pack);
+            if (selectedPack < G_N_ELEMENTS(iconPacks) - 1)
+                setProjectValue("appearance/iconPack", QString::fromLatin1(iconPacks[selectedPack]));
+            setProjectValue("appearance/editorFontSize", gtk_spin_button_get_value_as_int(font));
+            setProjectValue("appearance/lineNumbers", gtk_check_button_get_active(numbers) != FALSE);
+            applyAppearance();
+        }, 370);
+}

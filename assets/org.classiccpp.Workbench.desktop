@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Classic C++ Workbench
+Comment=Edit, build and debug C++ projects
+Exec=classic-cpp %F
+Icon=org.classiccpp.Workbench
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=org.classiccpp.Workbench

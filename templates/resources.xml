@@ -1,0 +1,49 @@
+<gresources>
+  <gresource prefix="/org/classiccpp/templates">
+    <file>console.cpp</file>
+    <file>graphics-main.cpp</file>
+    <file>graphics.h</file>
+    <file>opengl-min.cpp</file>
+    <file>opengl-renderer.cpp</file>
+    <file>scene.frag</file>
+    <file>scene.vert</file>
+    <file>vulkan-min.cpp</file>
+    <file>vulkan-renderer.cpp</file>
+  </gresource>
+  <gresource prefix="/org/classiccpp/assets">
+    <file>intro.png</file>
+    <file>crystal/add.png</file>
+    <file>crystal/archive.png</file>
+    <file>crystal/audio.png</file>
+    <file>crystal/binary.png</file>
+    <file>crystal/build.png</file>
+    <file>crystal/cancel.png</file>
+    <file>crystal/close.png</file>
+    <file>crystal/copy.png</file>
+    <file>crystal/cut.png</file>
+    <file>crystal/debug.png</file>
+    <file>crystal/document.png</file>
+    <file>crystal/down.png</file>
+    <file>crystal/find.png</file>
+    <file>crystal/float.png</file>
+    <file>crystal/folder.png</file>
+    <file>crystal/folder-open.png</file>
+    <file>crystal/format.png</file>
+    <file>crystal/image.png</file>
+    <file>crystal/new.png</file>
+    <file>crystal/next.png</file>
+    <file>crystal/open.png</file>
+    <file>crystal/paste.png</file>
+    <file>crystal/pause.png</file>
+    <file>crystal/refresh.png</file>
+    <file>crystal/remove.png</file>
+    <file>crystal/run.png</file>
+    <file>crystal/save.png</file>
+    <file>crystal/stop.png</file>
+    <file>crystal/terminal.png</file>
+    <file>crystal/up.png</file>
+  </gresource>
+  <gresource prefix="/org/classiccpp/icons">
+    <file alias="org.classiccpp.Workbench.png">workbench-icon-64.png</file>
+  </gresource>
+</gresources>

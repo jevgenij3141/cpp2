@@ -232,7 +232,17 @@ GdkTexture *makeTexture(const QString &role, const QString &pack, int size) {
 
 void update(GtkImage *image, const QString &role, const QString &pack) {
     const int size = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(image), "workbench-icon-size"));
-    gtk_image_set_pixel_size(image, pack == "Workshop 98" ? std::min(size, 16) : size);
+    int displayedSize = size;
+    if (pack == "Workshop 98") {
+        displayedSize = std::min(size, 16);
+        for (auto *parent = gtk_widget_get_parent(GTK_WIDGET(image)); parent; parent = gtk_widget_get_parent(parent)) {
+            if (gtk_widget_has_css_class(parent, "main-toolbar") || gtk_widget_has_css_class(parent, "project-rail")) {
+                displayedSize = size;
+                break;
+            }
+        }
+    }
+    gtk_image_set_pixel_size(image, displayedSize);
     if (pack == "System" && role != "git-branch" && role != "git-conflict" && !role.startsWith("ext:")) {
         gtk_image_set_from_icon_name(image,systemIcons.value(role,"text-x-generic"));
         return;

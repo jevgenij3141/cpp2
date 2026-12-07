@@ -543,7 +543,9 @@ void Window::makeLayout() {
     append(toolbar, tool("git-panel", "Git", "Git branch and changes", "git-branch", false));
     append(toolbar, configuration);
     append(root, toolbar);
-    append(root, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    auto *toolbarDivider = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_add_css_class(toolbarDivider, "main-toolbar-divider");
+    append(root, toolbarDivider);
 
     auto *vertical = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
     gtk_widget_set_vexpand(vertical, TRUE);

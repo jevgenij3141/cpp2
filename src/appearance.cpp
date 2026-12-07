@@ -163,16 +163,26 @@ window, window.background, menubar, notebook, notebook > header {
     background: #d4d0c8;
     color: #212121;
 }
-menubar { border-bottom: 1px solid #969188; box-shadow: inset 0 1px #ffffff; }
+menubar { border-bottom: 1px solid #969188; box-shadow: none; }
 menubar.opaque-menu-popups > item:nth-child(n) {
     background-image: none;
-    min-height: 0;
-    padding: 2px 7px;
+    padding-left: 10px;
 }
-menubar, .workbench-status, .classic-panel-header, .project-tree, .workbench-toolbar, notebook tab {
+.workbench-status, .classic-panel-header, .project-tree, .debug-toolbar, notebook tab {
     font-size: 9pt;
 }
-.workbench-toolbar, .workbench-toolbar.debug-toolbar {
+.main-toolbar {
+    background: #d4d0c8;
+    border: 0;
+    box-shadow: none;
+}
+.main-toolbar-divider {
+    min-height: 1px;
+    background: #969188;
+    border: 0;
+    box-shadow: none;
+}
+.workbench-toolbar.debug-toolbar {
     margin: 1px 2px;
     padding: 1px 2px;
     background: #d4d0c8;
@@ -192,13 +202,13 @@ button:active, button:checked, .project-rail > button:checked {
     border-color: #8c877e #ffffff #ffffff #8c877e;
 }
 button:disabled { color: #5d606b; }
-.workbench-toolbar > button, .classic-panel-header > button, .project-rail > button,
+.debug-toolbar > button, .classic-panel-header > button,
 notebook tab button.flat { padding: 1px 3px; min-height: 0; min-width: 0; }
 .main-toolbar > separator {
     min-width: 1px;
     margin: 2px 1px;
     background: #969188;
-    box-shadow: 1px 0 #f7f5f0;
+    box-shadow: none;
 }
 .main-toolbar .build-configuration {
     background: #ffffff;
@@ -206,9 +216,8 @@ notebook tab button.flat { padding: 1px 3px; min-height: 0; min-width: 0; }
     opacity: 1;
     padding: 0 5px;
     border: 1px solid;
-    border-color: #969188 #ffffff #ffffff #969188;
+    border-color: #969188;
 }
-.project-rail { margin: 1px; }
 .classic-panel-header { padding: 0 3px; }
 .project-tree { padding: 1px 2px; }
 .project-tree button.project-file { min-height: 16px; padding: 0 3px 0 13px; }

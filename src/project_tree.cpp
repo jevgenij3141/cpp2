@@ -202,6 +202,14 @@ void Window::updateProjectSelection() {
     }
 }
 
+void Window::updateProjectConflictMarkers() {
+    QList<GtkWidget *> rows;
+    collectRows(files_, rows);
+    for (auto *row : rows)
+        if (auto *icon = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(row), "git-conflict-icon")))
+            gtk_widget_set_visible(icon, gitConflicts_.contains(rowData(row)->path));
+}
+
 void Window::closeProjectMenu() {
     if (auto *menu = std::exchange(projectMenu_, nullptr)) gtk_widget_unparent(menu);
 }

@@ -25,7 +25,7 @@ add_custom_command(
 )
 
 add_executable(classic-cpp
-    src/main.cpp src/window.cpp src/window.h src/editor.cpp src/editor.h
+    src/main.cpp src/window.cpp src/window.h src/editor.cpp src/editor.h src/editor_conflicts.cpp
     src/completion.cpp src/completion.h src/editor_completion.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/project-template-resources.c"
     src/project_templates.cpp src/workspace.cpp src/project_search.cpp src/git_panel.cpp src/workflow.cpp src/widgets.cpp src/widgets.h src/splash.cpp src/splash.h src/formatting.cpp src/appearance.cpp src/icons.cpp src/icons.h src/project_state.cpp src/window_placement.cpp src/window_placement.h

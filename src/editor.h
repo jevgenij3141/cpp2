@@ -36,6 +36,8 @@ public:
     void applyFormatting(const QList<Replacement> &edits);
     void setLineNumbers(bool show);
     void setPascalPalette(bool enabled);
+    static int firstMergeConflictLine(const QString &text);
+    void setMergeConflictMode(bool enabled);
     std::function<void()> onChange;
 
 private:
@@ -51,6 +53,20 @@ private:
     bool pascalPalette_ = false;
     void lineHighlights();
     void draw(cairo_t *context, int height);
+    void queueMergeConflictRefresh();
+    void rebuildMergeConflictActions();
+    void queueMergeConflictLayout();
+    void positionMergeConflictActions();
+    void acceptMergeConflict(int firstLine, bool incoming);
+    struct MergeConflictActions {
+        GtkWidget *row;
+        GdkRectangle *position;
+        int line;
+    };
+    std::vector<MergeConflictActions> mergeConflictActions_;
+    bool mergeConflictMode_ = false;
+    guint mergeRefreshSource_ = 0, mergeLayoutSource_ = 0;
+    GtkWidget *mergeOverlay_ = nullptr;
     GtkWidget *root_;
     GtkWidget *view_;
     GtkWidget *gutter_;

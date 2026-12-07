@@ -128,7 +128,7 @@ void Window::setProject(const QString &directory, const QString &entry) {
         rememberRecent(recentProjects_, "recent/projects", canonical);
         refreshProject();
         if (!entry.isEmpty()) openPath(entry);
-        if (gitVisible()) refreshGit();
+        refreshGit();
         return;
     }
     if (builder_.busy() || debugger_.state() != Debugger::State::Idle || program_.running()) {
@@ -183,6 +183,7 @@ void Window::activateProject(const QString &directory, const QString &entry) {
     updateActions();
     updateBreakpoints();
     updateStatus();
+    refreshGit();
 }
 
 void Window::createProject(const QString &directory, const QMap<QString, QByteArray> &files, const QString &entry) {
@@ -283,13 +284,20 @@ void Window::populate(GtkWidget *container, const QString &directory, int depth)
         } else if (info.isFile()) {
             auto *item = button("", [this, path] {
                 selectProjectItems(path);
-                openPath(path);
+                if (gitConflicts_.contains(path)) openGitConflict(path);
+                else openPath(path);
             });
             auto *content = box(GTK_ORIENTATION_HORIZONTAL, 6);
             append(content, icon(icons::fileRole(info.fileName()), 22));
             auto *name = label(info.fileName());
+            gtk_widget_set_hexpand(name, TRUE);
             append(content, name);
             gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
+            auto *conflict = icon("git-conflict", 16);
+            gtk_widget_set_tooltip_text(conflict, "Unresolved Git conflict");
+            gtk_widget_set_visible(conflict, gitConflicts_.contains(path));
+            append(content, conflict);
+            g_object_set_data(G_OBJECT(item), "git-conflict-icon", conflict);
             gtk_button_set_child(GTK_BUTTON(item), content);
             gtk_widget_add_css_class(item, "flat");
             gtk_widget_add_css_class(item, "project-file");
@@ -334,6 +342,7 @@ Editor *Window::openFile(const QString &file) {
     if (crlf) bytes.replace("\r\n", "\n");
     auto editor = std::make_unique<Editor>(path, QString::fromUtf8(bytes));
     auto *pointer = editor.get();
+    pointer->setMergeConflictMode(gitConflicts_.contains(path));
     g_object_set_data(G_OBJECT(pointer->widget()), "editor", pointer);
     g_object_set_data(G_OBJECT(pointer->widget()), "bom", GINT_TO_POINTER(bom));
     g_object_set_data(G_OBJECT(pointer->widget()), "crlf", GINT_TO_POINTER(crlf));

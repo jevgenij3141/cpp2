@@ -58,6 +58,8 @@ GitResult git(const QString &distribution, const QString &directory, const QStri
 struct Change {
     QString path, previous;
     QByteArray status;
+
+    bool conflicted() const { return status.contains('U') || status == "AA" || status == "DD"; }
 };
 
 QList<Change> parseStatus(const QByteArray &output) {
@@ -327,6 +329,9 @@ void Window::resetGit() {
     gitWorker_.request_stop();
     ++gitGeneration_;
     gitRoot_.clear();
+    gitConflictCheckRunning_ = false;
+    gitConflicts_.clear();
+    updateProjectConflictMarkers();
     gitHasChanges_ = false;
     updateGitActions();
     closeGitFileMenu();
@@ -339,6 +344,7 @@ void Window::refreshGit() {
     if (gitOperationRunning_) return;
     gitWorker_.request_stop();
     const auto generation = ++gitGeneration_;
+    gitConflictCheckRunning_ = false;
     gitRoot_.clear();
     gitHasChanges_ = false;
     updateGitActions();
@@ -373,6 +379,7 @@ void Window::refreshGit() {
             if (status.code) message = "Could not read Git status.";
             else {
                 changes = parseStatus(status.output);
+                std::stable_partition(changes.begin(), changes.end(), [](const Change &change) { return change.conflicted(); });
                 if (changes.isEmpty()) message = "Working tree is clean.";
             }
         }
@@ -381,6 +388,15 @@ void Window::refreshGit() {
             if (closing_ || generation != gitGeneration_) return;
             gitRoot_ = branch.isEmpty() ? QString{} : root;
             gitHasChanges_ = !changes.isEmpty();
+            const QDir repository(root);
+            QSet<QString> conflicts;
+            for (const auto &change : changes)
+                if (change.conflicted()) conflicts.insert(repository.absoluteFilePath(change.path));
+            if (conflicts != gitConflicts_) {
+                gitConflicts_ = std::move(conflicts);
+                updateProjectConflictMarkers();
+                for (const auto &editor : editors_) editor->setMergeConflictMode(gitConflicts_.contains(editor->path));
+            }
             updateGitActions();
             setText(gitStatus_, branch.isEmpty() ? QString("Git Changes") : branch);
             gtk_widget_set_tooltip_text(gitStatus_, branch.toUtf8().constData());
@@ -391,18 +407,28 @@ void Window::refreshGit() {
                 append(gitFiles_, note);
             }
             for (const auto &change : changes) {
-                const bool added = change.status.startsWith('A') || change.status == "??" || change.status == "AA";
-                auto *item = button("", [this, root, change, added] {
-                    openGitDiff(root, change.path, change.previous, added);
+                const bool added = change.status.startsWith('A') || change.status == "??";
+                const auto absolutePath = repository.absoluteFilePath(change.path);
+                auto *item = button("", [this, root, change, absolutePath, added] {
+                    if (change.conflicted()) openGitConflict(absolutePath);
+                    else openGitDiff(root, change.path, change.previous, added);
                 });
                 gtk_widget_add_css_class(item, "flat");
                 auto *content = box(GTK_ORIENTATION_HORIZONTAL, 7);
                 append(content, label(QString::fromLatin1(change.status), "dim-label"));
                 auto *filename = label(change.path);
                 gtk_label_set_ellipsize(GTK_LABEL(filename), PANGO_ELLIPSIZE_MIDDLE);
+                gtk_widget_set_hexpand(filename, TRUE);
                 append(content, filename);
+                auto tooltip = change.path;
+                if (change.conflicted()) {
+                    append(content, icon("git-conflict", 16));
+                    tooltip += "\nUnresolved Git conflict";
+                    gtk_accessible_update_property(GTK_ACCESSIBLE(item), GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
+                                                   "Unresolved Git conflict", -1);
+                }
                 gtk_button_set_child(GTK_BUTTON(item), content);
-                gtk_widget_set_tooltip_text(item, change.path.toUtf8().constData());
+                gtk_widget_set_tooltip_text(item, tooltip.toUtf8().constData());
                 append(gitFiles_, item);
                 struct FileMenu { Window *window; QString path, previous; };
                 auto *context = gtk_gesture_click_new();
@@ -417,6 +443,61 @@ void Window::refreshGit() {
             }
         }, Qt::QueuedConnection);
     });
+}
+
+void Window::checkGitConflicts() {
+    if (closing_ || gitOperationRunning_ || gitConflictCheckRunning_ || gitRoot_.isEmpty()) return;
+    gitConflictCheckRunning_ = true;
+    const auto generation = gitGeneration_;
+    const auto root = gitRoot_;
+    const auto scope = QDir(root).relativeFilePath(project_);
+    gitWorker_ = std::jthread([this, generation, root, scope](std::stop_token stop) {
+        const auto result = git(projectWsl::distribution(root), root,
+            {"--literal-pathspecs", "ls-files", "--unmerged", "-z", "--", scope}, stop);
+        if (stop.stop_requested()) return;
+        QSet<QString> conflicts;
+        const QDir repository(root);
+        for (const auto &record : result.output.split('\0')) {
+            const auto tab = record.indexOf('\t');
+            if (tab >= 0) conflicts.insert(repository.absoluteFilePath(QString::fromUtf8(record.mid(tab + 1))));
+        }
+        QMetaObject::invokeMethod(this, [this, generation, ok = result.code == 0, conflicts = std::move(conflicts)] {
+            if (closing_ || gitGeneration_ != generation) return;
+            gitConflictCheckRunning_ = false;
+            if (ok && conflicts != gitConflicts_) refreshGit();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Window::openGitConflict(const QString &path) {
+    if (!QFileInfo(path).isFile()) {
+        notice("Git reports an unresolved conflict for this path. There is no file to open in the working tree.");
+        return;
+    }
+
+    const auto canonical = QFileInfo(path).canonicalFilePath();
+    const auto open = std::find_if(editors_.cbegin(), editors_.cend(), [&](const auto &editor) {
+        return editor->path == canonical;
+    });
+    if (open != editors_.cend() && !(*open)->modified()) {
+        QFile source(canonical);
+        constexpr qint64 maxEditorBytes = 8 * 1024 * 1024;
+        if (source.size() <= maxEditorBytes && source.open(QIODevice::ReadOnly)) {
+            auto bytes = source.read(maxEditorBytes + 1);
+            source.close();
+            if (bytes.size() <= maxEditorBytes && bytes.isValidUtf8() && !bytes.contains('\0')) {
+                if (bytes.startsWith("\xef\xbb\xbf")) bytes.remove(0, 3);
+                const auto disk = QString::fromUtf8(bytes.replace("\r\n", "\n"));
+                if (disk != (*open)->text() && Editor::firstMergeConflictLine(disk)) reloadGitFiles({canonical});
+            }
+        }
+    }
+    auto *editor = openFile(path);
+    if (!editor) return;
+    editor->setMergeConflictMode(true);
+    const int line = Editor::firstMergeConflictLine(editor->text());
+    if (line) editor->goTo(line);
+    else notice("Git still reports an unresolved conflict for this file. No text conflict marker was found.");
 }
 
 void Window::updateGitActions() {

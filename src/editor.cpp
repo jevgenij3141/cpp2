@@ -64,7 +64,9 @@ Editor::Editor(QString file, const QString &contents)
     auto *keyword = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(buffer_), "keyword");
     g_object_set(keyword, "weight", PANGO_WEIGHT_BOLD, nullptr);
     g_signal_connect(view_, "map", reinterpret_cast<GCallback>(+[](GtkWidget *, gpointer data) {
-        static_cast<Editor *>(data)->updatePalette();
+        auto &editor = *static_cast<Editor *>(data);
+        editor.updatePalette();
+        editor.queueMergeConflictLayout();
     }), this);
     settings_ = gtk_widget_get_settings(view_);
     for (const auto *signal : {"notify::gtk-theme-name", "notify::gtk-application-prefer-dark-theme"}) {
@@ -90,16 +92,33 @@ Editor::Editor(QString file, const QString &contents)
     }), this);
     gtk_widget_add_controller(gutter_, GTK_EVENT_CONTROLLER(click));
     auto *scroll = gtk_scrolled_window_new();
-    gtk_widget_set_hexpand(scroll, TRUE);
-    gtk_widget_set_vexpand(scroll, TRUE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), view_);
+    mergeOverlay_ = gtk_overlay_new();
+    gtk_widget_set_hexpand(mergeOverlay_, TRUE);
+    gtk_widget_set_vexpand(mergeOverlay_, TRUE);
+    gtk_overlay_set_child(GTK_OVERLAY(mergeOverlay_), scroll);
+    g_signal_connect(mergeOverlay_, "get-child-position", G_CALLBACK(+[](GtkOverlay *, GtkWidget *child,
+        GdkRectangle *allocation, gpointer) -> gboolean {
+        const auto *position = static_cast<const GdkRectangle *>(g_object_get_data(G_OBJECT(child), "merge-position"));
+        if (!position) return FALSE;
+        *allocation = *position;
+        return TRUE;
+    }), nullptr);
     gtk_box_append(GTK_BOX(root_), gutter_);
-    gtk_box_append(GTK_BOX(root_), scroll);
-    g_signal_connect_swapped(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll)), "value-changed",
+    gtk_box_append(GTK_BOX(root_), mergeOverlay_);
+    auto *vertical = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll));
+    auto *horizontal = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroll));
+    g_signal_connect_swapped(vertical, "value-changed",
                              G_CALLBACK(gtk_widget_queue_draw), gutter_);
+    for (auto *adjustment : {vertical, horizontal})
+        for (const auto *signal : {"changed", "value-changed"})
+            g_signal_connect(adjustment, signal, G_CALLBACK(+[](GtkAdjustment *, gpointer data) {
+                static_cast<Editor *>(data)->queueMergeConflictLayout();
+            }), this);
     g_signal_connect(buffer_, "changed", reinterpret_cast<GCallback>(+[](GtkTextBuffer *, gpointer data) {
         auto &self = *static_cast<Editor *>(data);
         if (self.formatting_) return;
+        self.queueMergeConflictRefresh();
         if (languageForPath(self.path) == Language::Cpp) {
             if (self.highlightSource_) g_source_remove(self.highlightSource_);
             self.highlightSource_ = g_timeout_add(65, +[](gpointer editor) -> gboolean {
@@ -166,6 +185,11 @@ Editor::Editor(QString file, const QString &contents)
 }
 
 Editor::~Editor() {
+    auto *scrollable = GTK_SCROLLABLE(view_);
+    g_signal_handlers_disconnect_by_data(gtk_scrollable_get_vadjustment(scrollable), this);
+    g_signal_handlers_disconnect_by_data(gtk_scrollable_get_hadjustment(scrollable), this);
+    if (mergeRefreshSource_) g_source_remove(mergeRefreshSource_);
+    if (mergeLayoutSource_) g_source_remove(mergeLayoutSource_);
     g_signal_handlers_disconnect_by_data(view_, this);
     g_signal_handlers_disconnect_by_data(buffer_, this);
     dismissCompletion();
@@ -317,8 +341,14 @@ void Editor::draw(cairo_t *cr, int height) {
     do {
         int y, rowHeight;
         gtk_text_view_get_line_yrange(view, &iter, &y, &rowHeight);
+        if (y - baseY >= height) break;
+        if (mergeConflictMode_) {
+            GdkRectangle text;
+            gtk_text_view_get_iter_location(view, &iter, &text);
+            y = text.y;
+            rowHeight = text.height;
+        }
         y -= baseY;
-        if (y >= height) break;
         const int n = gtk_text_iter_get_line(&iter) + 1;
         if (lineNumbers_) {
             cairo_set_font_size(cr, std::clamp(rowHeight * 0.63, 9.0, 22.0));
@@ -369,6 +399,7 @@ void Editor::applyFormatting(const QList<Replacement> &edits) {
     }
     gtk_text_buffer_end_user_action(buffer_);
     formatting_ = false;
+    queueMergeConflictRefresh();
     lineHighlights();
     if (highlightSource_) {
         g_source_remove(highlightSource_);

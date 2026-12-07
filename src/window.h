@@ -99,6 +99,7 @@ private:
     void populate(GtkWidget *container, const QString &directory, int depth);
     void setupProjectTree(GtkWidget *heading);
     void bindProjectTreeRow(GtkWidget *row, const QString &path, GtkWidget *folder = nullptr);
+    void updateProjectConflictMarkers();
     void selectProjectItems(const QString &path, GdkModifierType modifiers = {});
     void updateProjectSelection();
     void showProjectMenu(const QString &path, GtkWidget *anchor, double x, double y);
@@ -138,6 +139,8 @@ private:
     void showGitPanel();
     void refreshGit();
     void resetGit();
+    void checkGitConflicts();
+    void openGitConflict(const QString &path);
     enum class GitOperation { Commit, Discard };
     void updateGitActions();
     void showGitCommitDialog();
@@ -206,6 +209,9 @@ private:
     GtkWidget *gitMode_ = nullptr, *gitStatus_ = nullptr, *gitFiles_ = nullptr, *gitDiff_ = nullptr;
     GtkWidget *gitRefresh_ = nullptr, *gitDiscard_ = nullptr, *gitCommit_ = nullptr, *gitFileMenu_ = nullptr;
     QString gitRoot_;
+    QSet<QString> gitConflicts_;
+    guint gitConflictPoll_ = 0;
+    bool gitConflictCheckRunning_ = false;
     bool gitHasChanges_ = false, gitOperationRunning_ = false;
     unsigned searchGeneration_ = 0;
     GtkWidget *sidebarStack_ = nullptr, *projectMode_ = nullptr, *searchMode_ = nullptr;

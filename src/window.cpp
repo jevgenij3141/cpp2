@@ -158,11 +158,16 @@ Window::Window(GtkApplication *application, Builder &builder, Debugger &debugger
     connect(&debugger_, &Debugger::variablesChanged, this, &Window::showVariables);
     connect(&debugger_, &Debugger::stackChanged, this, &Window::showStack);
     activateProject(QDir::current().canonicalPath(), {});
+    gitConflictPoll_ = g_timeout_add_seconds(4, +[](gpointer data) -> gboolean {
+        static_cast<Window *>(data)->checkGitConflicts();
+        return G_SOURCE_CONTINUE;
+    }, this);
     updateActions();
     updateStatus();
 }
 
 Window::~Window() {
+    g_source_remove(gitConflictPoll_);
     gitWorker_.request_stop();
     gitDiffWorker_.request_stop();
     gitOperationWorker_.request_stop();
@@ -369,7 +374,7 @@ void Window::makeActions() {
     action("debug-panel", [this] { showPanel(PanelId::Debugger, !panels_[1].visible); }, {"<Alt>2"});
     action("output-panel", [this] { showPanel(PanelId::Output, !panels_[2].visible); }, {"<Alt>3"});
     action("git-panel", [this] { showGitPanel(); });
-    action("refresh", [this] { refreshProject(); });
+    action("refresh", [this] { refreshProject(); refreshGit(); });
     action("restart-terminal", [this] {
         shell_.launchShell(project_);
         showPanel(PanelId::Output, true);

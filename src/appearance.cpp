@@ -35,6 +35,20 @@ button { border-radius: 0; }
     background-color: alpha(currentColor, 0.07);
     padding: 4px 6px;
 }
+button.merge-choice {
+    min-height: 0;
+    min-width: 0;
+    padding: 2px 6px;
+    font: bold 9pt sans-serif;
+    color: #ffffff;
+    border: 0;
+    box-shadow: none;
+    text-shadow: none;
+}
+button.merge-current { background: #21663d; }
+button.merge-incoming { background: #a12635; }
+button.merge-current:hover { background: #2e7d4d; }
+button.merge-incoming:hover { background: #bf3546; }
 .workbench-toolbar > button:not(:hover):not(:active):not(:focus-visible),
 .workbench-toolbar > button:disabled {
     background: transparent;

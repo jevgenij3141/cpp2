@@ -100,6 +100,10 @@ public:
             rect(3,4,18,15,p_.edge);
             line({{6,8},{9,11},{6,14}},0xf5f8ff,1.5);
             line({{11,14},{16,14}},0xf5f8ff,1.5);
+        } else if (role == "git-conflict") {
+            poly({{12,2},{23,21},{1,21}}, 0xcf2638);
+            line({{12,8},{12,14}}, 0xffffff, 2.5);
+            circle(12,18,1.3,0xffffff);
         } else if (role == "git-branch") {
             line({{7,6},{7,19}},p_.edge,2);
             line({{7,14},{17,9},{17,6}},p_.edge,2);
@@ -226,7 +230,7 @@ GdkTexture *makeTexture(const QString &role, const QString &pack, int size) {
 }
 
 void update(GtkImage *image, const QString &role, const QString &pack) {
-    if (pack == "System" && role != "git-branch" && !role.startsWith("ext:")) {
+    if (pack == "System" && role != "git-branch" && role != "git-conflict" && !role.startsWith("ext:")) {
         gtk_image_set_from_icon_name(image,systemIcons.value(role,"text-x-generic"));
         return;
     }

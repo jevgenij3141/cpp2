@@ -1,6 +1,7 @@
 #include "window.h"
 #include "widgets.h"
 #include "icons.h"
+#include "language.h"
 
 #include <QDir>
 #include <QFile>
@@ -33,8 +34,7 @@ bool writeNewFile(const QString &path, const QByteArray &data) {
 }
 
 bool Window::isCpp(const QString &path) {
-    static const QStringList suffixes{"c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "ipp", "tpp", "ixx", "cppm"};
-    return suffixes.contains(QFileInfo(path).suffix().toLower());
+    return languageForPath(path) == Language::Cpp;
 }
 
 
@@ -105,7 +105,7 @@ void Window::notice(const QString &message) {
     auto *text = label(message);
     gtk_label_set_wrap(GTK_LABEL(text), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(text), 60);
-    modal(GTK_WINDOW(window_), "Classic C++", text, {{"_OK", GTK_RESPONSE_ACCEPT}}, [](int) {});
+    modal(GTK_WINDOW(window_), "Visual CPP2", text, {{"_OK", GTK_RESPONSE_ACCEPT}}, [](int) {});
 }
 
 void Window::newFile() {
@@ -118,13 +118,17 @@ void Window::newFile() {
 }
 
 void Window::setProject(const QString &directory, const QString &entry) {
+    if (gitOperationRunning_) {
+        notice("Wait for the Git operation to finish before switching projects.");
+        return;
+    }
     const auto canonical = QFileInfo(directory).canonicalFilePath();
     if (canonical.isEmpty() || !QFileInfo(canonical).isDir()) return;
     if (canonical == project_) {
         rememberRecent(recentProjects_, "recent/projects", canonical);
         refreshProject();
         if (!entry.isEmpty()) openPath(entry);
-    if (gitVisible()) refreshGit();
+        if (gitVisible()) refreshGit();
         return;
     }
     if (builder_.busy() || debugger_.state() != Debugger::State::Idle || program_.running()) {
@@ -150,6 +154,8 @@ void Window::activateProject(const QString &directory, const QString &entry) {
     while (!forms_.empty()) removeForm(forms_.back().get());
     retainedBreakpoints_.clear();
     treeActivePath_.clear();
+    treeSelection_.clear();
+    treeAnchor_.clear();
     project_ = directory;
     projectState_ = std::make_unique<QSettings>(QDir(project_).filePath(".classiccpp.ini"), QSettings::IniFormat);
 
@@ -167,9 +173,9 @@ void Window::activateProject(const QString &directory, const QString &entry) {
     auto *log = gtk_text_view_get_buffer(GTK_TEXT_VIEW(log_));
     gtk_text_buffer_set_text(log, "", 0);
     appendLog("Project directory: " + project_ + "\n");
-    shell_.launch(project_, qEnvironmentVariable("SHELL", "/bin/sh"), {"-i"});
+    shell_.launchShell(project_);
     program_.stop();
-    gtk_window_set_title(GTK_WINDOW(window_), (QDir(project_).dirName() + " — Classic C++").toUtf8().constData());
+    gtk_window_set_title(GTK_WINDOW(window_), (QDir(project_).dirName() + " — Visual CPP2").toUtf8().constData());
     applyAppearance();
     restoreProjectState();
     restoringLayout_ = false;
@@ -179,7 +185,7 @@ void Window::activateProject(const QString &directory, const QString &entry) {
     updateStatus();
 }
 
-void Window::createProject(const QString &directory, const QMap<QString, QByteArray> &files) {
+void Window::createProject(const QString &directory, const QMap<QString, QByteArray> &files, const QString &entry) {
     if (builder_.busy() || debugger_.state() != Debugger::State::Idle || program_.running()) {
         notice("Stop the running build or program before creating a project.");
         return;
@@ -201,15 +207,18 @@ void Window::createProject(const QString &directory, const QMap<QString, QByteAr
         }
         created.append(path);
     }
-    setProject(directory, folder.filePath("main.cpp"));
+    setProject(directory, folder.filePath(entry));
 }
 
 void Window::refreshProject() {
+    closeProjectMenu();
+    cancelProjectName();
     const auto title = QDir(project_).dirName();
     setText(projectName_, title.isEmpty() ? project_ : title);
     gtk_widget_set_tooltip_text(projectName_, project_.toUtf8().constData());
     emptyBox(files_);
     populate(files_, project_, 0);
+    updateProjectSelection();
 }
 
 namespace {
@@ -239,7 +248,7 @@ void Window::populate(GtkWidget *container, const QString &directory, int depth)
     if (depth > 64) return;
     for (const auto &info : entries) {
         const auto path = info.absoluteFilePath();
-        if (info.isDir() && !info.isSymLink()) {
+        if (info.isDir() && !info.isSymLink() && !info.isJunction()) {
             auto *expander = gtk_expander_new(nullptr);
             auto *name = label(info.fileName());
             gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
@@ -267,11 +276,15 @@ void Window::populate(GtkWidget *container, const QString &directory, int depth)
                 populate(contents, path, depth + 1);
             }),
             +[](gpointer pointer, GClosure *) { delete static_cast<Expand *>(pointer); }, G_CONNECT_DEFAULT);
+            bindProjectTreeRow(heading, path, expander);
             append(container, expander);
             if (expandedFolders_.contains(relativeProjectPath(path)))
                 gtk_expander_set_expanded(GTK_EXPANDER(expander), TRUE);
         } else if (info.isFile()) {
-            auto *item = button("", [this, path] { openPath(path); });
+            auto *item = button("", [this, path] {
+                selectProjectItems(path);
+                openPath(path);
+            });
             auto *content = box(GTK_ORIENTATION_HORIZONTAL, 6);
             append(content, icon(icons::fileRole(info.fileName()), 22));
             auto *name = label(info.fileName());
@@ -283,6 +296,7 @@ void Window::populate(GtkWidget *container, const QString &directory, int depth)
             g_object_set_data_full(G_OBJECT(item), "project-path", g_strdup(path.toUtf8().constData()), g_free);
             if (path == treeActivePath_) gtk_widget_add_css_class(item, "current-file");
             gtk_widget_set_tooltip_text(item, path.toUtf8().constData());
+            bindProjectTreeRow(item, path);
             append(container, item);
         }
     }
@@ -323,7 +337,7 @@ Editor *Window::openFile(const QString &file) {
     g_object_set_data(G_OBJECT(pointer->widget()), "editor", pointer);
     g_object_set_data(G_OBJECT(pointer->widget()), "bom", GINT_TO_POINTER(bom));
     g_object_set_data(G_OBJECT(pointer->widget()), "crlf", GINT_TO_POINTER(crlf));
-    pointer->setHighlighting(lineHighlighting_ && isCpp(path));
+    pointer->setHighlighting(lineHighlighting_);
     pointer->setPascalPalette(projectValue("appearance/theme").toString() == "Pascal");
     pointer->setLineNumbers(projectValue("appearance/lineNumbers", true).toBool());
     if (isCpp(path)) {
@@ -409,17 +423,22 @@ void Window::saveAs(Editor *editor) {
             editor->path = previous;
             return;
         }
-        if (previous != destination) completion_.close(previous);
-        editor->setCompletion(isCpp(destination) ? &completion_ : nullptr);
-        if (isCpp(destination)) completion_.update(destination, editor->text());
-        editor->setHighlighting(lineHighlighting_ && isCpp(destination));
-        auto *fileIcon = GTK_IMAGE(g_object_get_data(G_OBJECT(editor->widget()), "tab-file-icon"));
-        icons::setRole(fileIcon, icons::fileRole(QFileInfo(destination).fileName()), iconPack_);
-        updateTab(*editor);
+        rebindEditorPath(*editor, previous, destination);
         updateBreakpoints();
         updateStatus();
         refreshProject();
     });
+}
+
+void Window::rebindEditorPath(Editor &editor, const QString &previous, const QString &destination) {
+    if (previous != destination) completion_.close(previous);
+    editor.path = destination;
+    editor.setCompletion(isCpp(destination) ? &completion_ : nullptr);
+    if (isCpp(destination)) completion_.update(destination, editor.text());
+    editor.setHighlighting(lineHighlighting_);
+    auto *fileIcon = GTK_IMAGE(g_object_get_data(G_OBJECT(editor.widget()), "tab-file-icon"));
+    icons::setRole(fileIcon, icons::fileRole(QFileInfo(destination).fileName()), iconPack_);
+    updateTab(editor);
 }
 
 void Window::closeEditor(Editor *editor) {

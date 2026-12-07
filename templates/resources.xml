@@ -9,9 +9,13 @@
     <file>scene.vert</file>
     <file>vulkan-min.cpp</file>
     <file>vulkan-renderer.cpp</file>
+    <file>web/php/index.php</file>
+    <file>web/javascript/index.html</file>
+    <file>web/javascript/app.js</file>
+    <file>web/html/index.html</file>
   </gresource>
   <gresource prefix="/org/classiccpp/assets">
-    <file>intro.png</file>
+    <file>visual-cpp2-splash.png</file>
     <file>crystal/add.png</file>
     <file>crystal/archive.png</file>
     <file>crystal/audio.png</file>
@@ -44,6 +48,6 @@
     <file>crystal/up.png</file>
   </gresource>
   <gresource prefix="/org/classiccpp/icons">
-    <file alias="org.classiccpp.Workbench.png">workbench-icon-64.png</file>
+    <file alias="org.classiccpp.Workbench.png">visual-cpp2.png</file>
   </gresource>
 </gresources>

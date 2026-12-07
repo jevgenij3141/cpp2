@@ -1,4 +1,5 @@
 #include "window.h"
+#include "language.h"
 #include "widgets.h"
 
 #include <QCryptographicHash>
@@ -10,6 +11,10 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 using namespace widgets;
 
@@ -64,10 +69,17 @@ BuildPlan Window::buildPlan() const {
     const QDir directory(project_);
     if (!options_.executable.isEmpty()) plan.executable = directory.absoluteFilePath(options_.executable);
     if (!options_.command.isEmpty()) {
+#ifdef Q_OS_WIN
+        plan.commands.append({qEnvironmentVariable("ComSpec", "cmd.exe"), {}});
+        plan.nativeArguments = "/d /s /c \"" + options_.command + '"';
+#else
         plan.commands.append({"/bin/sh", {"-c", options_.command}});
+#endif
     } else if (directory.exists("CMakeLists.txt")) {
         const auto build = directory.filePath(".classic-build/cmake");
-        plan.commands.append({"cmake", {"-S", project_, "-B", build, "-DCMAKE_BUILD_TYPE=Debug", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DCMAKE_COLOR_DIAGNOSTICS=OFF"}});
+        auto configure = cmakeConfigureArguments(project_, build);
+        configure += {"-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DCMAKE_COLOR_DIAGNOSTICS=OFF"};
+        plan.commands.append({"cmake", configure});
         plan.commands.append({"cmake", {"--build", build, "--config", "Debug", "--parallel"}});
     } else {
         auto *editor = current();
@@ -77,6 +89,9 @@ BuildPlan Window::buildPlan() const {
             const auto info = QFileInfo(editor->path);
             const auto token = QCryptographicHash::hash(editor->path.toUtf8(), QCryptographicHash::Sha256).toHex().first(8);
             plan.executable = QDir(build).filePath(info.completeBaseName() + '-' + QString::fromLatin1(token));
+#ifdef Q_OS_WIN
+            plan.executable += ".exe";
+#endif
         }
         const bool c = QFileInfo(editor->path).suffix().toLower() == "c";
         plan.commands.append({c ? QString("gcc") : options_.compiler, {c ? QString("-std=c17") : "-std=" + options_.standard,
@@ -88,6 +103,31 @@ BuildPlan Window::buildPlan() const {
 void Window::build(Launch launch) {
     if (launch == Launch::Debug && debugger_.state() == Debugger::State::Paused) { debugger_.resume(); return; }
     if (builder_.busy() || program_.running() || debugger_.state() != Debugger::State::Idle) return;
+    if (auto *editor = current(); editor && languageForPath(editor->path) == Language::Php) {
+        const auto script = editor->path;
+        if (!saveAll()) return;
+        if (launch != Launch::None) {
+            startProgram(launch, script);
+            return;
+        }
+        const auto php = QStandardPaths::findExecutable("php");
+        if (php.isEmpty()) {
+            notice("Install PHP CLI and make php available on PATH.");
+            return;
+        }
+        buildDirectory_ = project_;
+        pendingLaunch_ = Launch::None;
+        BuildPlan plan;
+        plan.directory = project_;
+        plan.commands.append({php, {"-d", "xdebug.start_with_request=no", "-l", script}});
+        showPanel(PanelId::Output, true);
+        gtk_notebook_set_current_page(GTK_NOTEBOOK(outputTabs_), 0);
+        gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(log_)), "", 0);
+        builder_.start(plan);
+        updateActions();
+        updateStatus();
+        return;
+    }
     const auto startupForm = projectValue("project/startupForm").toString();
     if (launch == Launch::Run && !startupForm.isEmpty()) {
         runForm(QDir(project_).filePath(startupForm));
@@ -161,12 +201,24 @@ void Window::buildCompleted(bool ok, QString binary) {
 
 void Window::startProgram(Launch launch, const QString &binary) {
     const QFileInfo executable(binary);
-    if (!executable.isFile() || !executable.isExecutable()) {
+    const bool phpScript = launch != Launch::Form && languageForPath(binary) == Language::Php;
+    if (!executable.isFile() || (!phpScript && !executable.isExecutable())) {
         notice("The executable could not be opened: " + binary);
         return;
     }
     QStringList args;
     if (launch != Launch::Form && !options_.arguments.isEmpty()) {
+#ifdef Q_OS_WIN
+        const auto commandLine = (QStringLiteral("classic-cpp.exe ") + options_.arguments).toStdWString();
+        int count = 0;
+        auto **values = CommandLineToArgvW(commandLine.c_str(), &count);
+        if (!values) {
+            notice("Could not read the Windows program arguments.");
+            return;
+        }
+        for (int i = 1; i < count; ++i) args.append(QString::fromWCharArray(values[i]));
+        LocalFree(values);
+#else
         GError *error = nullptr;
         char **values = nullptr;
         int count = 0;
@@ -177,15 +229,37 @@ void Window::startProgram(Launch launch, const QString &binary) {
         }
         for (int i = 0; i < count; ++i) args.append(QString::fromUtf8(values[i]));
         g_strfreev(values);
+#endif
     }
     showPanel(PanelId::Output, true);
-    gtk_notebook_set_current_page(GTK_NOTEBOOK(outputTabs_), 2);
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(outputTabs_), phpScript && launch == Launch::Debug ? 0 : 2);
     appendLog((launch == Launch::Debug ? QString("Debugging ") : QString("Running ")) + binary + '\n');
-    if (launch != Launch::Debug) {
+    if (phpScript) {
+        const auto php = QStandardPaths::findExecutable("php");
+        if (php.isEmpty()) {
+            notice("Install PHP CLI and make php available on PATH.");
+            return;
+        }
+        if (launch == Launch::Debug) {
+            updateBreakpoints();
+            debugger_.startPhp(php, binary, project_, args);
+            executionActive_ = debugger_.phpActive();
+            showPanel(PanelId::Debugger, true);
+        } else {
+            const QStringList command{"-d", "xdebug.start_with_request=no", "-f", binary, "--"};
+            if (!program_.launch(project_, php, command + args)) notice("Could not start PHP in the program terminal.");
+        }
+    } else if (launch != Launch::Debug) {
         if (!program_.launch(project_, binary, args)) notice("Could not start a program terminal.");
     } else {
+#ifdef Q_OS_WIN
+        program_.stop();
+        appendLog("GDB opens the program in a separate console on Windows.\n");
+        const QString tty;
+#else
         const auto tty = program_.openDebuggerConsole();
         if (tty.isEmpty()) { notice("Could not open the debugger's pseudoterminal."); return; }
+#endif
         updateBreakpoints();
         executionActive_ = true;
         debugger_.start(binary, project_, args, tty);
@@ -221,7 +295,9 @@ void Window::jumpToDiagnostic(int line) {
     const auto text = QString::fromUtf8(raw);
     g_free(raw);
     static const QRegularExpression location(R"(^(.+?):(\d+)(?::(\d+))?(?::|$))");
-    const auto match = location.match(text);
+    static const QRegularExpression phpLocation(R"(\bin (.+) on line (\d+)\b)");
+    auto match = location.match(text);
+    if (!match.hasMatch()) match = phpLocation.match(text);
     if (!match.hasMatch()) return;
     auto path = match.captured(1).trimmed();
     if (QDir::isRelativePath(path)) {

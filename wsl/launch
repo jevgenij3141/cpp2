@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+loader=$root/lib/ld-linux-x86-64.so.2
+export XDG_DATA_DIRS="$root/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export GSETTINGS_SCHEMA_DIR="$root/share/glib-2.0/schemas"
+export GDK_PIXBUF_MODULE_FILE="$root/lib/pixbuf/loaders.cache"
+# Use a software renderer with the bundled GTK stack and keep host build tools
+# on their own system libraries by passing the library path only to this loader.
+export GSK_RENDERER=${GSK_RENDERER:-cairo}
+if [[ -n ${DISPLAY:-} && -z ${GDK_BACKEND:-} ]]; then
+    export GDK_BACKEND=x11
+fi
+
+if [[ ! -s $GDK_PIXBUF_MODULE_FILE ]]; then
+    cache=$(mktemp -- "$root/lib/pixbuf/.loaders.XXXXXXXX")
+    trap 'rm -f -- "$cache"' EXIT
+    "$loader" --library-path "$root/lib" "$root/bin/gdk-pixbuf-query-loaders" \
+        "$root"/lib/pixbuf/*.so >"$cache"
+    mv -f -- "$cache" "$GDK_PIXBUF_MODULE_FILE"
+    trap - EXIT
+fi
+exec "$loader" --library-path "$root/lib" "$root/bin/classic-cpp" "$@"

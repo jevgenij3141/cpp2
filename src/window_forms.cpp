@@ -381,9 +381,16 @@ void Window::runForm(const QString &path) {
     buildDirectory_ = QDir(source).filePath("build");
     BuildPlan plan;
     plan.directory = source;
-    plan.commands = {{"cmake", {"-S", source, "-B", buildDirectory_, "-DCMAKE_BUILD_TYPE=Debug"}},
-                     {"cmake", {"--build", buildDirectory_, "--parallel"}}};
+    auto configure = cmakeConfigureArguments(source, buildDirectory_);
+#ifdef Q_OS_WIN
+    configure.append("-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG=" + buildDirectory_);
+#endif
+    plan.commands = {{"cmake", configure},
+                     {"cmake", {"--build", buildDirectory_, "--config", "Debug", "--parallel"}}};
     plan.executable = QDir(buildDirectory_).filePath("workbench-form");
+#ifdef Q_OS_WIN
+    plan.executable += ".exe";
+#endif
     pendingLaunch_ = Launch::Form;
     showPanel(PanelId::Output, true);
     gtk_notebook_set_current_page(GTK_NOTEBOOK(outputTabs_), 0);

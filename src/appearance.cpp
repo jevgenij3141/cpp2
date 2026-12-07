@@ -53,6 +53,10 @@ button { border-radius: 0; }
 .project-tree .project-branch { border-left: 1px solid alpha(currentColor, 0.22); padding-left: 4px; }
 .project-tree button.current-file { background: alpha(currentColor, 0.14); font-weight: bold; }
 .project-tree button.project-file:hover { background: alpha(currentColor, 0.10); }
+.project-tree .project-selected, .project-tree button.project-selected {
+    background: alpha(currentColor, 0.20);
+}
+.project-tree .project-name-entry { margin: 2px 6px 2px 16px; }
 )";
 
 constexpr const char *xpStyle = R"(

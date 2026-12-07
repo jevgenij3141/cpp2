@@ -16,6 +16,7 @@ public:
 
     GtkWidget *widget() const { return root_; }
     const QString &path() const { return path_; }
+    void setPath(const QString &path) { path_ = path; }
     const forms::Document &document() const { return form_; }
     bool modified() const;
     bool save(QString &error);

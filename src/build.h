@@ -7,7 +7,12 @@ struct BuildPlan {
     QString directory;
     QString executable;
     QList<QPair<QString, QStringList>> commands;
+#ifdef Q_OS_WIN
+    QString nativeArguments;
+#endif
 };
+
+QStringList cmakeConfigureArguments(const QString &source, const QString &build);
 
 class Builder final : public QObject {
     Q_OBJECT
@@ -30,4 +35,8 @@ private:
     qsizetype command_ = 0;
     bool busy_ = false;
     bool cancelled_ = false;
+#ifdef Q_OS_WIN
+    void *job_ = nullptr;
+    void closeJob();
+#endif
 };

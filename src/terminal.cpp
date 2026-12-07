@@ -1,6 +1,8 @@
 #include "terminal.h"
+#include "project_wsl.h"
 
 #include <QByteArray>
+#ifndef Q_OS_WIN
 #include <glib-unix.h>
 #include <cerrno>
 #include <cstring>
@@ -14,6 +16,15 @@
 #ifdef CLASSIC_VTE4
 #include <vte/vte.h>
 #endif
+#endif
+
+namespace {
+#ifdef Q_OS_WIN
+constexpr char backspace = '\b';
+#else
+constexpr char backspace = '\x7f';
+#endif
+}
 
 Terminal::Terminal() {
 #ifdef CLASSIC_VTE4
@@ -64,7 +75,7 @@ Terminal::Terminal() {
     gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
     g_signal_connect(controller, "key-pressed", reinterpret_cast<GCallback>(+[](GtkEventControllerKey *, guint key, guint, GdkModifierType modifiers, gpointer data) -> gboolean {
         auto &self = *static_cast<Terminal *>(data);
-        if (self.master_ < 0) return FALSE;
+        if (!self.connected()) return FALSE;
         QByteArray bytes;
         const auto charValue = gdk_keyval_to_unicode(key);
         if ((modifiers & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) &&
@@ -91,7 +102,7 @@ Terminal::Terminal() {
         } else {
             switch (key) {
             case GDK_KEY_Return: case GDK_KEY_KP_Enter: bytes = "\r"; break;
-            case GDK_KEY_BackSpace: bytes = "\x7f"; break;
+            case GDK_KEY_BackSpace: bytes += backspace; break;
             case GDK_KEY_Tab: bytes = "\t"; break;
             case GDK_KEY_Escape: bytes = "\x1b"; break;
             case GDK_KEY_Up: bytes = "\x1b[A"; break;
@@ -132,7 +143,7 @@ void Terminal::restartCursorBlink() {
     if (!caret_) return;
     if (blinkSource_) g_source_remove(blinkSource_);
     blinkSource_ = 0;
-    blinkVisible_ = gtk_widget_has_focus(view_) && master_ >= 0;
+    blinkVisible_ = gtk_widget_has_focus(view_) && connected();
     updateCursor();
     if (!blinkVisible_) return;
     blinkSource_ = g_timeout_add(500, +[](gpointer data) -> gboolean {
@@ -156,6 +167,44 @@ void Terminal::updateCursor() {
     gtk_widget_set_visible(caret_, blinkVisible_);
 }
 
+void Terminal::resetDisplay() {
+    stop();
+#ifdef CLASSIC_VTE4
+    vte_terminal_reset(VTE_TERMINAL(view_), TRUE, TRUE);
+#else
+    gtk_text_buffer_set_text(buffer_, "", 0);
+#endif
+}
+
+void Terminal::resetState() {
+    pendingInput_.clear();
+    rows_ = columns_ = 0;
+    pendingEscape_.clear();
+    atLineStart_ = true;
+    utf8_.resetState();
+    restartCursorBlink();
+}
+
+void Terminal::processExited(const QByteArray &status) {
+    const QByteArray separator = atLineStart_ ? QByteArray{} : QByteArray("\r\n");
+    append(separator + "[Process exited: " + status + "]\r\n");
+    if (onExit) onExit();
+}
+
+bool Terminal::launchShell(const QString &directory) {
+#ifdef Q_OS_WIN
+    const auto distribution = projectWsl::distribution(directory);
+    if (!distribution.isEmpty()) return launch({}, "wsl.exe", projectWsl::arguments(distribution, directory));
+    return launch(directory, qEnvironmentVariable("ComSpec", "cmd.exe"), {"/d"});
+#else
+    return launch(directory, qEnvironmentVariable("SHELL", "/bin/sh"), {"-i"});
+#endif
+}
+
+#ifndef Q_OS_WIN
+bool Terminal::running() const { return child_ > 0; }
+bool Terminal::connected() const { return master_ >= 0; }
+
 void Terminal::stop() {
     if (resizeSource_) g_source_remove(resizeSource_);
     resizeSource_ = 0;
@@ -163,11 +212,9 @@ void Terminal::stop() {
     ioSource_ = 0;
     if (writeSource_) g_source_remove(writeSource_);
     writeSource_ = 0;
-    pendingInput_.clear();
     if (master_ >= 0) close(master_);
     if (slave_ >= 0) close(slave_);
     master_ = slave_ = -1;
-    restartCursorBlink();
     if (child_ > 0) {
         if (childSource_) g_source_remove(childSource_);
         kill(-child_, SIGHUP);
@@ -180,19 +227,11 @@ void Terminal::stop() {
     }
     child_ = -1;
     childSource_ = 0;
-    rows_ = columns_ = 0;
-    pendingEscape_.clear();
-    atLineStart_ = true;
-    utf8_.resetState();
+    resetState();
 }
 
 bool Terminal::launch(const QString &directory, const QString &program, const QStringList &arguments) {
-    stop();
-#ifdef CLASSIC_VTE4
-    vte_terminal_reset(VTE_TERMINAL(view_), TRUE, TRUE);
-#else
-    gtk_text_buffer_set_text(buffer_, "", 0);
-#endif
+    resetDisplay();
     const auto working = directory.toLocal8Bit();
     std::vector<QByteArray> storage{program.toLocal8Bit()};
     for (const auto &argument : arguments) storage.push_back(argument.toLocal8Bit());
@@ -232,20 +271,13 @@ bool Terminal::launch(const QString &directory, const QString &program, const QS
         }
         const auto message = WIFEXITED(status) ? QByteArray::number(WEXITSTATUS(status)) :
                              QByteArray("signal ") + QByteArray::number(WTERMSIG(status));
-        const QByteArray separator = self.atLineStart_ ? QByteArray{} : QByteArray("\r\n");
-        self.append(separator + "[Process exited: " + message + "]\r\n");
-        if (self.onExit) self.onExit();
+        self.processExited(message);
     }, this);
     return attach();
 }
 
 QString Terminal::openDebuggerConsole() {
-    stop();
-#ifdef CLASSIC_VTE4
-    vte_terminal_reset(VTE_TERMINAL(view_), TRUE, TRUE);
-#else
-    gtk_text_buffer_set_text(buffer_, "", 0);
-#endif
+    resetDisplay();
     if (openpty(&master_, &slave_, nullptr, nullptr, nullptr) != 0) return {};
     char name[256];
     if (ttyname_r(slave_, name, sizeof(name)) != 0) {
@@ -333,6 +365,7 @@ bool Terminal::flushInput() {
     pendingInput_.clear();
     return true;
 }
+#endif
 
 void Terminal::append(const QByteArray &bytes) {
     if (!bytes.isEmpty()) atLineStart_ = bytes.endsWith('\n');

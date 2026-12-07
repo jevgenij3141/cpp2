@@ -1,4 +1,5 @@
 #include "debugger.h"
+#include "xdebug.h"
 
 #include <QRegularExpression>
 #include <QTimer>
@@ -104,7 +105,7 @@ private:
 };
 }
 
-Debugger::Debugger(QObject *parent) : QObject(parent) {
+Debugger::Debugger(QObject *parent) : QObject(parent), xdebug_(std::make_unique<XdebugSession>(*this)) {
     connect(&process_, &QProcess::started, this, [this] {
         if (state_ == State::Stopping) {
             send("-gdb-exit");
@@ -113,7 +114,12 @@ Debugger::Debugger(QObject *parent) : QObject(parent) {
         send("-gdb-set pagination off");
         send("-gdb-set mi-async on");
         send("-gdb-set debuginfod enabled off", [](bool, const QVariantMap &) {});
-        send("-inferior-tty-set " + quote(tty_), [this](bool success, const QVariantMap &) {
+#ifdef Q_OS_WIN
+        const QString configureConsole = "-gdb-set new-console on";
+#else
+        const QString configureConsole = "-inferior-tty-set " + quote(tty_);
+#endif
+        send(configureConsole, [this](bool success, const QVariantMap &) {
             if (state_ != State::Starting) return;
             if (success) execute("-exec-run");
             else stop();
@@ -164,6 +170,17 @@ void Debugger::start(const QString &program, const QString &directory,
     options += arguments;
     process_.start("gdb", options);
 }
+
+void Debugger::startPhp(const QString &php, const QString &script, const QString &directory,
+                        const QStringList &arguments) {
+    if (state_ == State::Idle) xdebug_->start(php, script, directory, arguments);
+}
+
+void Debugger::listenForXdebug() {
+    if (state_ == State::Idle) xdebug_->listen();
+}
+
+bool Debugger::phpActive() const { return xdebug_->active(); }
 
 void Debugger::send(const QString &command, Reply reply) {
     const int token = ++token_;
@@ -263,13 +280,39 @@ void Debugger::execute(const QString &command) {
     });
 }
 
-void Debugger::resume() { if (state_ == State::Paused) execute("-exec-continue"); }
-void Debugger::stepOver() { if (state_ == State::Paused) execute("-exec-next"); }
-void Debugger::stepInto() { if (state_ == State::Paused) execute("-exec-step"); }
-void Debugger::stepOut() { if (state_ == State::Paused) execute("-exec-finish"); }
-void Debugger::interrupt() { if (state_ == State::Running) send("-exec-interrupt"); }
+void Debugger::resume() {
+    if (state_ != State::Paused) return;
+    if (phpActive()) xdebug_->execute("run");
+    else execute("-exec-continue");
+}
+
+void Debugger::stepOver() {
+    if (state_ != State::Paused) return;
+    if (phpActive()) xdebug_->execute("step_over");
+    else execute("-exec-next");
+}
+
+void Debugger::stepInto() {
+    if (state_ != State::Paused) return;
+    if (phpActive()) xdebug_->execute("step_into");
+    else execute("-exec-step");
+}
+
+void Debugger::stepOut() {
+    if (state_ != State::Paused) return;
+    if (phpActive()) xdebug_->execute("step_out");
+    else execute("-exec-finish");
+}
+
+void Debugger::interrupt() {
+    if (state_ == State::Running && !phpActive()) send("-exec-interrupt");
+}
 
 void Debugger::stop() {
+    if (phpActive()) {
+        xdebug_->stop();
+        return;
+    }
     if (state_ == State::Idle || state_ == State::Stopping) return;
     setState(State::Stopping);
     if (process_.state() == QProcess::Running) send("-gdb-exit");
@@ -288,6 +331,10 @@ void Debugger::refreshFrame(const QVariantMap &frame) {
 }
 
 void Debugger::selectFrame(int level) {
+    if (phpActive()) {
+        xdebug_->selectFrame(level);
+        return;
+    }
     if (state_ != State::Paused || commandPending_) return;
     send("-stack-select-frame " + QString::number(level), [this](bool ok, const QVariantMap &) {
         if (!ok || state_ != State::Paused) return;
@@ -298,6 +345,10 @@ void Debugger::selectFrame(int level) {
 }
 
 void Debugger::evaluate(const QString &expression, std::function<void(QString)> callback) {
+    if (phpActive()) {
+        xdebug_->evaluate(expression, std::move(callback));
+        return;
+    }
     if (state_ != State::Paused || commandPending_) {
         callback({});
         return;

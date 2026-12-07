@@ -5,6 +5,9 @@
 #include <QSet>
 #include <QVariantMap>
 #include <functional>
+#include <memory>
+
+class XdebugSession;
 
 class Debugger final : public QObject {
     Q_OBJECT
@@ -15,6 +18,9 @@ public:
     State state() const { return state_; }
     void start(const QString &program, const QString &directory, const QStringList &arguments,
                const QString &tty);
+    void startPhp(const QString &php, const QString &script, const QString &directory, const QStringList &arguments);
+    void listenForXdebug();
+    bool phpActive() const;
     void setBreakpoints(const QSet<QString> &locations);
     void resume();
     void stepOver();
@@ -33,6 +39,7 @@ Q_SIGNALS:
     void stackChanged(const QVariantList &frames);
 
 private:
+    friend class XdebugSession;
     using Reply = std::function<void(bool, const QVariantMap &)>;
     void setState(State state);
     void send(const QString &command, Reply reply = {});
@@ -53,4 +60,5 @@ private:
     QMap<QString, QString> installed_;
     int frameRevision_ = 0;
     bool commandPending_ = false;
+    std::unique_ptr<XdebugSession> xdebug_;
 };

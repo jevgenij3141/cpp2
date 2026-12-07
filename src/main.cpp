@@ -4,6 +4,10 @@
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <gtk/gtk.h>
+#include <gtksourceview/gtksource.h>
+#ifdef Q_OS_WIN
+#include <glib/gwin32.h>
+#endif
 
 namespace {
 struct Workbench {
@@ -18,6 +22,7 @@ struct Workbench {
             if (!splash) window->present();
             return;
         }
+        gtk_source_init();
         auto *theme = gtk_icon_theme_get_for_display(gdk_display_get_default());
         gtk_icon_theme_add_resource_path(theme, "/org/classiccpp/icons");
         gtk_window_set_default_icon_name("org.classiccpp.Workbench");
@@ -26,7 +31,7 @@ struct Workbench {
         splash = makeSplash(app);
         gtk_window_present(splash);
         window = std::make_unique<Window>(app, builder, debugger);
-        timer = g_timeout_add(splashDuration(splash), +[](gpointer data) -> gboolean {
+        timer = g_timeout_add(splashDuration(), +[](gpointer data) -> gboolean {
             auto &workbench = *static_cast<Workbench *>(data);
             workbench.window->present();
             auto *splash = workbench.splash;
@@ -48,6 +53,7 @@ int main(int argc, char **argv) {
     QCoreApplication core(argc, argv);
     QCoreApplication::setOrganizationName("ClassicCpp");
     QCoreApplication::setApplicationName("Workbench");
+    g_set_application_name("Visual CPP2");
     auto *app = gtk_application_new("org.classiccpp.Workbench",
         static_cast<GApplicationFlags>(G_APPLICATION_HANDLES_OPEN | G_APPLICATION_NON_UNIQUE));
     const auto tick = g_timeout_add(12, +[](gpointer) -> gboolean {
@@ -69,7 +75,13 @@ int main(int argc, char **argv) {
                 g_free(path);
             }
         }), &workbench);
+#ifdef Q_OS_WIN
+        auto **utf8Argv = g_win32_get_command_line();
+        result = g_application_run(G_APPLICATION(app), g_strv_length(utf8Argv), utf8Argv);
+        g_strfreev(utf8Argv);
+#else
         result = g_application_run(G_APPLICATION(app), argc, argv);
+#endif
         g_signal_handlers_disconnect_by_data(app, &workbench);
     }
     g_source_remove(tick);

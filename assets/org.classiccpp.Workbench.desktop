@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Classic C++ Workbench
-Comment=Edit, build and debug C++ projects
+Name=Visual CPP2
+Comment=Edit, run and debug C++ and PHP projects
 Exec=classic-cpp %F
 Icon=org.classiccpp.Workbench
 Terminal=false

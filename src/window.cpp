@@ -1,4 +1,5 @@
 #include "window.h"
+#include "language.h"
 #include "widgets.h"
 #include "icons.h"
 
@@ -25,9 +26,58 @@ void setApplicationIcon(GtkWidget *widget, GtkApplication *application) {
     g_list_free(icons);
 }
 
+void setMenuIcon(GMenuItem *item, const char *name) {
+    auto *icon = g_themed_icon_new_with_default_fallbacks(name);
+    g_menu_item_set_icon(item, icon);
+    g_object_unref(icon);
+}
+
 void gMenuItem(GMenu *menu, const char *label, const char *action) {
-    const auto name = QByteArray("win.") + action;
-    g_menu_append(menu, label, name.constData());
+    static const QHash<QByteArray, const char *> icons{
+        {"new-file", "document-new-symbolic"}, {"new-project", "folder-new-symbolic"},
+        {"new-form", "window-new-symbolic"}, {"open-file", "document-open-symbolic"},
+        {"open-project", "folder-open-symbolic"}, {"save", "document-save-symbolic"},
+        {"save-as", "document-save-as-symbolic"}, {"save-all", "document-save-symbolic"},
+        {"close-file", "window-close-symbolic"}, {"quit", "application-exit-symbolic"},
+        {"undo", "edit-undo-symbolic"}, {"redo", "edit-redo-symbolic"},
+        {"cut", "edit-cut-symbolic"}, {"copy", "edit-copy-symbolic"}, {"paste", "edit-paste-symbolic"},
+        {"select-all", "edit-select-all-symbolic"}, {"find", "edit-find-symbolic"},
+        {"find-next", "go-down-symbolic"}, {"find-previous", "go-up-symbolic"},
+        {"goto", "go-jump-symbolic"}, {"code-completion", "format-text-code-symbolic"},
+        {"format-code", "document-edit-symbolic"}, {"breakpoint", "media-record-symbolic"},
+        {"project-panel", "folder-symbolic"}, {"debug-panel", "system-search-symbolic"},
+        {"output-panel", "utilities-terminal-symbolic"}, {"refresh", "view-refresh-symbolic"},
+        {"build", "applications-engineering-symbolic"}, {"run", "media-playback-start-symbolic"},
+        {"cancel-build", "process-stop-symbolic"}, {"stop-program", "media-playback-stop-symbolic"},
+        {"debug", "system-search-symbolic"}, {"listen-xdebug", "network-server-symbolic"},
+        {"continue", "media-playback-start-symbolic"}, {"pause", "media-playback-pause-symbolic"},
+        {"step-over", "go-next-symbolic"}, {"step-into", "go-down-symbolic"}, {"step-out", "go-up-symbolic"},
+        {"stop", "media-playback-stop-symbolic"}, {"watch", "list-add-symbolic"},
+        {"project-settings", "preferences-system-symbolic"}, {"format-settings", "document-properties-symbolic"},
+        {"appearance", "preferences-desktop-appearance-symbolic"}, {"highlight", "format-text-bold-symbolic"},
+        {"restart-terminal", "utilities-terminal-symbolic"}, {"about", "help-about-symbolic"},
+    };
+    auto *item = g_menu_item_new(label, (QByteArray("win.") + action).constData());
+    setMenuIcon(item, icons.value(action, "emblem-system-symbolic"));
+    g_menu_append_item(menu, item);
+    g_object_unref(item);
+}
+
+void gMenuSubmenu(GMenu *menu, const char *label, GMenu *submenu, const char *icon) {
+    auto *item = g_menu_item_new_submenu(label, G_MENU_MODEL(submenu));
+    setMenuIcon(item, icon);
+    g_menu_append_item(menu, item);
+    g_object_unref(item);
+}
+
+void showMenuIcons(GtkWidget *widget) {
+    const bool menuItem = g_str_equal(G_OBJECT_TYPE_NAME(widget), "GtkModelButton");
+    for (auto *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child)) {
+        // GTK 4's menu rows hide their GIcon image when they also have a label.
+        if (menuItem && GTK_IS_IMAGE(child) && gtk_image_get_gicon(GTK_IMAGE(child)))
+            gtk_widget_set_visible(child, TRUE);
+        showMenuIcons(child);
+    }
 }
 
 void setPanelChild(GtkWidget *paned, bool start, GtkWidget *child) {
@@ -42,7 +92,7 @@ Window::Window(GtkApplication *application, Builder &builder, Debugger &debugger
     : application_(application), builder_(builder), debugger_(debugger),
       window_(gtk_application_window_new(application)) {
     g_object_ref_sink(window_);
-    gtk_window_set_title(GTK_WINDOW(window_), "Classic C++");
+    gtk_window_set_title(GTK_WINDOW(window_), "Visual CPP2");
     gtk_window_set_default_size(GTK_WINDOW(window_), settings_.value("window/width", 1220).toInt(),
                                settings_.value("window/height", 800).toInt());
     iconPack_ = settings_.value("appearance/iconPack", "System").toString();
@@ -66,6 +116,10 @@ Window::Window(GtkApplication *application, Builder &builder, Debugger &debugger
     g_signal_connect(window_, "close-request", reinterpret_cast<GCallback>(+[](GtkWindow *, gpointer data) -> gboolean {
         auto &self = *static_cast<Window *>(data);
         if (self.closing_) return FALSE;
+        if (self.gitOperationRunning_) {
+            self.notice("Wait for the Git operation to finish before closing Visual CPP2.");
+            return TRUE;
+        }
         auto finish = [&self] {
             self.closing_ = true;
             self.saveProjectState();
@@ -78,7 +132,7 @@ Window::Window(GtkApplication *application, Builder &builder, Debugger &debugger
             g_application_quit(G_APPLICATION(self.application_));
         };
         if (self.hasUnsavedDocuments()) {
-            self.confirm("Save modified files before closing Classic C++?",
+            self.confirm("Save modified files before closing Visual CPP2?",
                          [&self, finish] { if (self.saveAll()) finish(); }, finish);
         } else finish();
         return TRUE;
@@ -111,14 +165,19 @@ Window::Window(GtkApplication *application, Builder &builder, Debugger &debugger
 Window::~Window() {
     gitWorker_.request_stop();
     gitDiffWorker_.request_stop();
+    gitOperationWorker_.request_stop();
     if (gitWorker_.joinable()) gitWorker_.join();
     if (gitDiffWorker_.joinable()) gitDiffWorker_.join();
+    if (gitOperationWorker_.joinable()) gitOperationWorker_.join();
     searchWorker_.request_stop();
     if (searchWorker_.joinable()) searchWorker_.join();
     g_clear_object(&recentFiles_);
     g_clear_object(&recentProjects_);
     if (dockLayoutTick_) gtk_widget_remove_tick_callback(window_, dockLayoutTick_);
     if (formatProcess_) QObject::disconnect(formatProcess_, nullptr, this, nullptr);
+    closeProjectMenu();
+    closeGitFileMenu();
+    g_clear_object(&projectCut_);
     if (appearanceStyle_) {
         gtk_style_context_remove_provider_for_display(gtk_widget_get_display(window_), GTK_STYLE_PROVIDER(appearanceStyle_));
         g_object_unref(appearanceStyle_);
@@ -186,6 +245,7 @@ void Window::populateRecent(GMenu *menu, const char *key) {
         const QFileInfo info(path);
         if (projects ? !info.isDir() : !info.isFile()) continue;
         auto *item = g_menu_item_new(path.toUtf8().constData(), nullptr);
+        setMenuIcon(item, projects ? "folder-symbolic" : "text-x-generic-symbolic");
         g_menu_item_set_action_and_target(item, projects ? "win.recent-project" : "win.recent-file",
                                           "s", path.toUtf8().constData());
         g_menu_append_item(menu, item);
@@ -286,6 +346,14 @@ void Window::makeActions() {
     action("cancel-build", [this] { builder_.cancel(); });
     action("run", [this] { build(Launch::Run); }, {"<Control>F5"});
     action("debug", [this] { build(Launch::Debug); }, {"F5"});
+    action("listen-xdebug", [this] {
+        if (!saveAll()) return;
+        showPanel(PanelId::Output, true);
+        gtk_notebook_set_current_page(GTK_NOTEBOOK(outputTabs_), 0);
+        showPanel(PanelId::Debugger, true);
+        updateBreakpoints();
+        debugger_.listenForXdebug();
+    });
     action("continue", [this] { debugger_.resume(); });
     action("pause", [this] { debugger_.interrupt(); }, {"F6"});
     action("step-over", [this] { debugger_.stepOver(); }, {"F10"});
@@ -303,18 +371,17 @@ void Window::makeActions() {
     action("git-panel", [this] { showGitPanel(); });
     action("refresh", [this] { refreshProject(); });
     action("restart-terminal", [this] {
-        const auto shell = qEnvironmentVariable("SHELL", "/bin/sh");
-        shell_.launch(project_, shell, {"-i"});
+        shell_.launchShell(project_);
         showPanel(PanelId::Output, true);
         gtk_notebook_set_current_page(GTK_NOTEBOOK(outputTabs_), 1);
     });
     action("highlight", [this] {
         lineHighlighting_ = !lineHighlighting_;
         setProjectValue("editor/highlighting", lineHighlighting_);
-        for (auto &editor : editors_) editor->setHighlighting(lineHighlighting_ && isCpp(editor->path));
+        for (auto &editor : editors_) editor->setHighlighting(lineHighlighting_);
     });
     action("about", [this] {
-        notice("Classic C++ 1.0\n\nC++ workbench with GTK 4, GDB and a project terminal.");
+        notice("Visual CPP2 " VISUAL_CPP2_VERSION "\n\nC++ and PHP workbench with GTK 4, GDB, Xdebug and a project terminal.");
     });
 }
 
@@ -360,8 +427,8 @@ void Window::makeLayout() {
     recentProjects_ = g_menu_new();
     populateRecent(recentFiles_, "recent/files");
     populateRecent(recentProjects_, "recent/projects");
-    g_menu_append_submenu(file, "Recent Files", G_MENU_MODEL(recentFiles_));
-    g_menu_append_submenu(file, "Recent Projects", G_MENU_MODEL(recentProjects_));
+    gMenuSubmenu(file, "Recent Files", recentFiles_, "document-open-recent-symbolic");
+    gMenuSubmenu(file, "Recent Projects", recentProjects_, "folder-open-symbolic");
     gMenuItem(file, "Save", "save");
     gMenuItem(file, "Save As…", "save-as");
     gMenuItem(file, "Save All", "save-all");
@@ -375,18 +442,38 @@ void Window::makeLayout() {
     bindMenu("_View", {{"Project Explorer", "project-panel"}, {"Debugger", "debug-panel"},
         {"Output", "output-panel"}, {"Refresh Project Tree", "refresh"}});
     bindMenu("_Build", {{"Build", "build"}, {"Run", "run"}, {"Cancel Build", "cancel-build"}, {"Stop Program", "stop-program"}});
-    bindMenu("_Debug", {{"Start Debugging", "debug"}, {"Continue", "continue"}, {"Pause", "pause"},
+    bindMenu("_Debug", {{"Start Debugging", "debug"}, {"Listen for Xdebug", "listen-xdebug"},
+        {"Continue", "continue"}, {"Pause", "pause"},
         {"Step Over", "step-over"}, {"Step Into", "step-into"}, {"Step Out", "step-out"},
         {"Stop Debugging", "stop"}, {"Add Watch…", "watch"}});
-    bindMenu("_Settings", {{"Project Settings…", "project-settings"}, {"Code Formatting…", "format-settings"}, {"Appearance…", "appearance"}, {"Toggle C++ Highlighting", "highlight"},
+    bindMenu("_Settings", {{"Project Settings…", "project-settings"}, {"Code Formatting…", "format-settings"}, {"Appearance…", "appearance"}, {"Toggle Syntax Highlighting", "highlight"},
         {"Restart Project Terminal", "restart-terminal"}});
-    bindMenu("_Help", {{"About Classic C++", "about"}});
+    bindMenu("_Help", {{"About Visual CPP2", "about"}});
     auto *menuBar = gtk_popover_menu_bar_new_from_model(G_MENU_MODEL(menus));
     g_object_unref(menus);
+    showMenuIcons(menuBar);
+    for (auto *recent : {recentFiles_, recentProjects_}) {
+        g_signal_connect_object(recent, "items-changed", G_CALLBACK(+[](GMenuModel *, int, int, int, GtkWidget *bar) {
+            showMenuIcons(bar);
+        }), menuBar, G_CONNECT_AFTER);
+    }
     // Keep the menu surface opaque at its edges on displays that render popup transparency as black.
     gtk_widget_add_css_class(menuBar, "opaque-menu-popups");
     auto *menuStyle = gtk_css_provider_new();
     gtk_css_provider_load_from_string(menuStyle, R"(
+        menubar.opaque-menu-popups > item {
+            padding-left: 26px;
+            background-position: 6px center;
+            background-repeat: no-repeat;
+            background-size: 15px 15px;
+        }
+        menubar.opaque-menu-popups > item:nth-child(1) { background-image: -gtk-icontheme("folder-symbolic"); }
+        menubar.opaque-menu-popups > item:nth-child(2) { background-image: -gtk-icontheme("document-edit-symbolic"); }
+        menubar.opaque-menu-popups > item:nth-child(3) { background-image: -gtk-icontheme("view-list-symbolic"); }
+        menubar.opaque-menu-popups > item:nth-child(4) { background-image: -gtk-icontheme("applications-engineering-symbolic"); }
+        menubar.opaque-menu-popups > item:nth-child(5) { background-image: -gtk-icontheme("system-search-symbolic"); }
+        menubar.opaque-menu-popups > item:nth-child(6) { background-image: -gtk-icontheme("preferences-system-symbolic"); }
+        menubar.opaque-menu-popups > item:nth-child(7) { background-image: -gtk-icontheme("help-browser-symbolic"); }
         menubar.opaque-menu-popups popover, popover.workbench-completion, textview.code-editor popover, dropdown popover { margin: 0; }
         menubar.opaque-menu-popups popover > contents, popover.workbench-completion > contents, textview.code-editor popover > contents, dropdown popover > contents {
             margin: 0;
@@ -462,6 +549,7 @@ void Window::makeLayout() {
     files_ = box(GTK_ORIENTATION_VERTICAL, 1);
     gtk_widget_add_css_class(files_, "project-tree");
     projectScroll_ = scroll(files_);
+    setupProjectTree(projectHeading);
     projectContents_ = box(GTK_ORIENTATION_VERTICAL);
     gtk_widget_set_vexpand(projectContents_, TRUE);
     append(projectContents_, projectScroll_);
@@ -506,7 +594,7 @@ void Window::makeLayout() {
     gtk_widget_set_halign(appIcon, GTK_ALIGN_START);
     append(cardBody, appIcon);
     append(cardBody, label("Start a workspace", "title-1"));
-    auto *description = label("Open a folder with your C++ sources or start a C++, OpenGL or Vulkan project from a template.");
+    auto *description = label("Open a project folder, or start a C++ or web project from a template.");
     gtk_label_set_wrap(GTK_LABEL(description), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(description), 57);
     append(cardBody, description);
@@ -726,7 +814,7 @@ void Window::updateStatus() {
     if (builder_.busy()) state = "Building";
     else {
         switch (debugger_.state()) {
-        case Debugger::State::Starting: state = "Starting GDB"; break;
+        case Debugger::State::Starting: state = debugger_.phpActive() ? "Waiting for Xdebug" : "Starting GDB"; break;
         case Debugger::State::Running: state = "Debugging"; break;
         case Debugger::State::Paused: state = "Paused"; break;
         case Debugger::State::Stopping: state = "Stopping"; break;
@@ -763,17 +851,18 @@ void Window::updateActions() {
     const bool idle = state == Debugger::State::Idle;
     const bool stopped = idle && !builder_.busy() && !program_.running();
     const bool canBuild = !options_.command.isEmpty() || QFileInfo::exists(QDir(project_).filePath("CMakeLists.txt")) ||
-                          (editor && isTranslationUnit(editor->path));
+                          (editor && (isTranslationUnit(editor->path) || languageForPath(editor->path) == Language::Php));
     enable("build", stopped && canBuild);
     enable("run", stopped && (canBuild || !projectValue("project/startupForm").toString().isEmpty()));
     enable("debug", (stopped && canBuild) || paused);
+    enable("listen-xdebug", stopped);
     enable("stop-program", idle && program_.running());
     enable("cancel-build", builder_.busy());
     enable("continue", paused);
     enable("step-over", paused);
     enable("step-into", paused);
     enable("step-out", paused);
-    enable("pause", state == Debugger::State::Running);
+    enable("pause", state == Debugger::State::Running && !debugger_.phpActive());
     enable("stop", !idle && state != Debugger::State::Stopping);
 }
 

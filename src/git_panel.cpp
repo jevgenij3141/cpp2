@@ -1,4 +1,5 @@
 #include "window.h"
+#include "project_wsl.h"
 #include "widgets.h"
 
 #include <QDir>
@@ -21,28 +22,37 @@ constexpr qint64 maxDiffBytes = 512 * 1024;
 struct GitResult {
     int code = -1;
     QByteArray output;
+    QString error;
 };
 
-GitResult git(const QString &directory, const QStringList &arguments, std::stop_token stop) {
+GitResult git(const QString &distribution, const QString &directory, const QStringList &arguments,
+              std::stop_token stop, int timeout = 6000) {
     if (stop.stop_requested()) return {};
     QProcess process;
-    auto environment = QProcessEnvironment::systemEnvironment();
-    environment.insert("GIT_OPTIONAL_LOCKS", "0");
-    process.setProcessEnvironment(environment);
-    process.setWorkingDirectory(directory);
-    process.start("git", arguments);
-    if (!process.waitForStarted(1500)) return {};
+    if (distribution.isEmpty()) {
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("GIT_OPTIONAL_LOCKS", "0");
+        process.setProcessEnvironment(environment);
+        process.setWorkingDirectory(directory);
+        process.start("git", arguments);
+    } else {
+        auto command = projectWsl::arguments(distribution, directory);
+        command += {"--exec", "env", "GIT_OPTIONAL_LOCKS=0", "git"};
+        process.start("wsl.exe", command + arguments);
+    }
+    if (!process.waitForStarted(1500)) return {-1, {}, process.errorString()};
+    process.closeWriteChannel();
     QElapsedTimer timer;
     timer.start();
     while (!process.waitForFinished(40) && process.state() != QProcess::NotRunning) {
-        if (stop.stop_requested() || timer.elapsed() > 6000) {
+        if (stop.stop_requested() || (timeout && timer.elapsed() > timeout)) {
             process.kill();
             process.waitForFinished();
-            return {};
+            return {-1, {}, "Git did not finish in time."};
         }
     }
     return {process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1,
-            process.readAllStandardOutput()};
+            process.readAllStandardOutput(), QString::fromUtf8(process.readAllStandardError()).trimmed()};
 }
 
 struct Change {
@@ -64,6 +74,85 @@ QList<Change> parseStatus(const QByteArray &output) {
         changes.append({path, previous, status});
     }
     return changes;
+}
+
+GitResult readStatus(const QString &distribution, const QString &root, const QString &scope, std::stop_token stop) {
+    return git(distribution, root, {"--literal-pathspecs", "status", "--porcelain=v1", "-z",
+        "--untracked-files=all", "--", scope}, stop);
+}
+
+QString gitFailure(const GitResult &result, const QString &fallback) {
+    return result.error.isEmpty() ? fallback : result.error;
+}
+
+bool inScope(const QString &path, const QString &scope) {
+    return scope == "." || path == scope || path.startsWith(scope + '/');
+}
+
+struct OperationResult {
+    QString error;
+    QStringList restored;
+};
+
+OperationResult commitProject(const QString &distribution, const QString &root, const QString &scope,
+                              const QString &message, const QList<Change> &changes, std::stop_token stop) {
+    const auto unmerged = git(distribution, root, {"ls-files", "-u", "-z"}, stop);
+    if (unmerged.code) return {gitFailure(unmerged, "Could not check the Git index."), {}};
+    if (!unmerged.output.isEmpty()) return {"Resolve the merge conflicts before committing.", {}};
+    QStringList untracked;
+    for (const auto &change : changes)
+        if (change.status == "??") untracked.append(change.path);
+    if (!untracked.isEmpty()) {
+        const auto add = git(distribution, root,
+            QStringList{"--literal-pathspecs", "add", "--intent-to-add", "--"} + untracked, stop, 0);
+        if (add.code) return {gitFailure(add, "Could not add new project files."), {}};
+    }
+    const auto commit = git(distribution, root,
+        {"--literal-pathspecs", "commit", "--only", "-m", message, "--", scope}, stop, 0);
+    if (!commit.code) return {};
+    const auto output = QString::fromUtf8(commit.output).trimmed();
+    return {gitFailure(commit, output.isEmpty() ? QStringLiteral("Git could not create the commit.") : output), {}};
+}
+
+OperationResult discardProject(const QString &distribution, const QString &root, const QString &scope,
+                               const QList<Change> &changes, std::stop_token stop) {
+    QStringList tracked, untracked;
+    for (const auto &change : changes) {
+        if (change.status == "??") {
+            untracked.append(change.path);
+        } else {
+            tracked.append(change.path);
+            if (change.status.contains('R') && inScope(change.previous, scope)) tracked.append(change.previous);
+        }
+    }
+    tracked.removeDuplicates();
+    OperationResult result;
+    if (!tracked.isEmpty()) {
+        const auto head = git(distribution, root, {"rev-parse", "--verify", "--quiet", "HEAD"}, stop);
+        if (head.code != 0 && head.code != 1) return {gitFailure(head, "Could not read HEAD."), {}};
+        const auto restore = head.code == 1
+            ? git(distribution, root, QStringList{"--literal-pathspecs", "rm", "--cached", "-f", "--ignore-unmatch", "--"} + tracked, stop, 0)
+            : git(distribution, root, QStringList{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--"} + tracked, stop, 0);
+        if (restore.code) return {gitFailure(restore, "Could not restore the tracked files."), {}};
+        if (head.code == 1) untracked += tracked;
+        else {
+            for (const auto &path : tracked) untracked.removeAll(path);
+            result.restored = tracked;
+        }
+    }
+    if (!untracked.isEmpty()) {
+        untracked.removeDuplicates();
+        const auto clean = git(distribution, root, QStringList{"--literal-pathspecs", "clean", "-f", "--"} + untracked, stop, 0);
+        for (const auto &path : untracked) {
+            const QFileInfo file(QDir(root).filePath(path));
+            if (!file.exists() && !file.isSymLink()) result.restored.append(path);
+        }
+        const bool remaining = std::any_of(untracked.cbegin(), untracked.cend(), [&](const QString &path) {
+            return !result.restored.contains(path);
+        });
+        if (clean.code || remaining) result.error = gitFailure(clean, "Some new files could not be removed.");
+    }
+    return result;
 }
 
 struct DiffSide {
@@ -92,12 +181,12 @@ QStringList lines(const QByteArray &bytes) {
     return result;
 }
 
-Comparison compare(const QString &root, const QString &path, const QString &previous,
+Comparison compare(const QString &distribution, const QString &root, const QString &path, const QString &previous,
                    bool added, std::stop_token stop) {
     Comparison result;
     QByteArray before, after;
     if (!added) {
-        const auto old = git(root, {"show", "HEAD:" + previous}, stop);
+        const auto old = git(distribution, root, {"show", "HEAD:" + previous}, stop);
         if (old.code) { result.error = "Could not read the previous version from HEAD."; return result; }
         before = old.output;
     }
@@ -130,7 +219,7 @@ Comparison compare(const QString &root, const QString &path, const QString &prev
         result.error = "Could not prepare the comparison.";
         return result;
     }
-    const auto diff = git(scratch.path(), {"diff", "--no-index", "--no-ext-diff", "--no-textconv",
+    const auto diff = git(distribution, scratch.path(), {"diff", "--no-index", "--no-ext-diff", "--no-textconv",
         "--no-color", "--unified=0", "--", "previous", "current"}, stop);
     if (diff.code != 0 && diff.code != 1) { result.error = "Git could not compare these versions."; return result; }
 
@@ -204,10 +293,17 @@ GtkWidget *Window::makeGitPanel() {
     gtk_label_set_ellipsize(GTK_LABEL(gitStatus_), PANGO_ELLIPSIZE_END);
     gtk_widget_set_hexpand(gitStatus_, TRUE);
     append(header, gitStatus_);
-    auto *refresh = iconButton("refresh");
-    gtk_widget_set_tooltip_text(refresh, "Refresh Git changes");
-    click(refresh, [this] { refreshGit(); });
-    append(header, refresh);
+    gitRefresh_ = iconButton("refresh");
+    gtk_widget_set_tooltip_text(gitRefresh_, "Refresh Git changes");
+    click(gitRefresh_, [this] { refreshGit(); });
+    append(header, gitRefresh_);
+    gitDiscard_ = button("Discard", [this] { showGitDiscardDialog(); });
+    gtk_widget_set_tooltip_text(gitDiscard_, "Discard all changes in this project");
+    append(header, gitDiscard_);
+    gitCommit_ = button("Commit", [this] { showGitCommitDialog(); });
+    gtk_widget_set_tooltip_text(gitCommit_, "Commit the changes in this project");
+    append(header, gitCommit_);
+    updateGitActions();
     append(panel, header);
     gitFiles_ = box(GTK_ORIENTATION_VERTICAL, 2);
     auto *frame = scroll(gitFiles_);
@@ -230,36 +326,50 @@ void Window::showGitPanel() {
 void Window::resetGit() {
     gitWorker_.request_stop();
     ++gitGeneration_;
+    gitRoot_.clear();
+    gitHasChanges_ = false;
+    updateGitActions();
+    closeGitFileMenu();
     closeGitDiff();
     while (auto *child = gtk_widget_get_first_child(gitFiles_)) gtk_box_remove(GTK_BOX(gitFiles_), child);
     setText(gitStatus_, "Git Changes");
 }
 
 void Window::refreshGit() {
+    if (gitOperationRunning_) return;
     gitWorker_.request_stop();
     const auto generation = ++gitGeneration_;
+    gitRoot_.clear();
+    gitHasChanges_ = false;
+    updateGitActions();
+    closeGitFileMenu();
     while (auto *child = gtk_widget_get_first_child(gitFiles_)) gtk_box_remove(GTK_BOX(gitFiles_), child);
     setText(gitStatus_, "Reading Git…");
     gitWorker_ = std::jthread([this, generation, project = project_](std::stop_token stop) {
-        const bool installed = !QStandardPaths::findExecutable("git").isEmpty();
-        const auto top = installed ? git(project, {"rev-parse", "--show-toplevel"}, stop) : GitResult{};
+        const auto distribution = projectWsl::distribution(project);
+        const bool installed = distribution.isEmpty() ? !QStandardPaths::findExecutable("git").isEmpty()
+            : git(distribution, project, {"--version"}, stop).code == 0;
+        // A relative path back to the root also works when Git reports Linux paths
+        // and the editor reads files through a Windows drive or a WSL share.
+        const auto top = installed ? git(distribution, project, {"rev-parse", "--show-cdup"}, stop) : GitResult{};
         auto rootBytes = top.output;
         if (rootBytes.endsWith('\n')) rootBytes.chop(1);
-        const auto root = QString::fromUtf8(rootBytes);
+        if (rootBytes.endsWith('\r')) rootBytes.chop(1);
+        const auto root = rootBytes.isEmpty() ? project : QDir::cleanPath(QDir(project).absoluteFilePath(QString::fromUtf8(rootBytes)));
         QString branch, message;
         QList<Change> changes;
-        if (!installed) message = "Git is not installed.";
+        if (!installed) message = distribution.isEmpty() ? QStringLiteral("Git is not installed.")
+            : QString("Could not run Git in WSL (%1).").arg(distribution);
         else if (top.code) message = "No Git repository found.";
         else {
-            auto name = git(root, {"symbolic-ref", "--short", "-q", "HEAD"}, stop);
+            auto name = git(distribution, root, {"symbolic-ref", "--short", "-q", "HEAD"}, stop);
             branch = QString::fromUtf8(name.output.trimmed());
             if (branch.isEmpty()) {
-                const auto commit = git(root, {"rev-parse", "--short", "HEAD"}, stop);
+                const auto commit = git(distribution, root, {"rev-parse", "--short", "HEAD"}, stop);
                 branch = "Detached HEAD " + QString::fromUtf8(commit.output.trimmed());
             }
             const auto scope = QDir(root).relativeFilePath(project);
-            const auto status = git(root, {"--literal-pathspecs", "status", "--porcelain=v1", "-z",
-                "--untracked-files=all", "--", scope}, stop);
+            const auto status = readStatus(distribution, root, scope, stop);
             if (status.code) message = "Could not read Git status.";
             else {
                 changes = parseStatus(status.output);
@@ -269,6 +379,9 @@ void Window::refreshGit() {
         if (stop.stop_requested()) return;
         QMetaObject::invokeMethod(this, [this, generation, root, branch, message, changes = std::move(changes)] {
             if (closing_ || generation != gitGeneration_) return;
+            gitRoot_ = branch.isEmpty() ? QString{} : root;
+            gitHasChanges_ = !changes.isEmpty();
+            updateGitActions();
             setText(gitStatus_, branch.isEmpty() ? QString("Git Changes") : branch);
             gtk_widget_set_tooltip_text(gitStatus_, branch.toUtf8().constData());
             if (!message.isEmpty()) {
@@ -291,9 +404,176 @@ void Window::refreshGit() {
                 gtk_button_set_child(GTK_BUTTON(item), content);
                 gtk_widget_set_tooltip_text(item, change.path.toUtf8().constData());
                 append(gitFiles_, item);
+                struct FileMenu { Window *window; QString path, previous; };
+                auto *context = gtk_gesture_click_new();
+                gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(context), GDK_BUTTON_SECONDARY);
+                g_signal_connect_data(context, "pressed", G_CALLBACK(+[](GtkGestureClick *gesture, int, double x, double y, gpointer data) {
+                    const auto *menu = static_cast<FileMenu *>(data);
+                    menu->window->showGitFileMenu(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)),
+                                                  x, y, menu->path, menu->previous);
+                }), new FileMenu{this, change.path, change.status.contains('R') ? change.previous : change.path},
+                +[](gpointer data, GClosure *) { delete static_cast<FileMenu *>(data); }, G_CONNECT_DEFAULT);
+                gtk_widget_add_controller(item, GTK_EVENT_CONTROLLER(context));
             }
         }, Qt::QueuedConnection);
     });
+}
+
+void Window::updateGitActions() {
+    const bool ready = !gitOperationRunning_ && gitHasChanges_ && !gitRoot_.isEmpty();
+    gtk_widget_set_sensitive(gitRefresh_, !gitOperationRunning_);
+    gtk_widget_set_sensitive(gitCommit_, ready);
+    gtk_widget_set_sensitive(gitDiscard_, ready);
+}
+
+void Window::closeGitFileMenu() {
+    if (auto *menu = std::exchange(gitFileMenu_, nullptr)) gtk_widget_unparent(menu);
+}
+
+void Window::showGitFileMenu(GtkWidget *row, double x, double y, const QString &path, const QString &previous) {
+    if (gitOperationRunning_) return;
+    closeGitFileMenu();
+    auto *menu = gtk_popover_new();
+    gitFileMenu_ = menu;
+    gtk_widget_set_parent(menu, row);
+    gtk_popover_set_has_arrow(GTK_POPOVER(menu), FALSE);
+    const GdkRectangle location{static_cast<int>(x), static_cast<int>(y), 1, 1};
+    gtk_popover_set_pointing_to(GTK_POPOVER(menu), &location);
+    g_signal_connect(menu, "closed", G_CALLBACK(+[](GtkPopover *menu, gpointer data) {
+        auto &self = *static_cast<Window *>(data);
+        if (self.gitFileMenu_ == GTK_WIDGET(menu)) self.closeGitFileMenu();
+    }), this);
+    auto *discard = button("", [this, path, previous] { showGitDiscardDialog(path, previous); });
+    gtk_widget_add_css_class(discard, "flat");
+    auto *content = box(GTK_ORIENTATION_HORIZONTAL, 7);
+    append(content, icon("remove", 17));
+    append(content, label("Discard Changes…"));
+    gtk_button_set_child(GTK_BUTTON(discard), content);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(discard), GTK_ACCESSIBLE_PROPERTY_LABEL, "Discard Changes", -1);
+    gtk_popover_set_child(GTK_POPOVER(menu), discard);
+    gtk_popover_popup(GTK_POPOVER(menu));
+}
+
+void Window::showGitCommitDialog() {
+    if (!gitHasChanges_ || gitOperationRunning_ || gitRoot_.isEmpty()) return;
+    auto *content = box(GTK_ORIENTATION_VERTICAL, 8);
+    append(content, label("Commit message"));
+    auto *entry = gtk_text_view_new();
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(entry), GTK_WRAP_WORD_CHAR);
+    gtk_widget_set_size_request(entry, 420, 100);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, "Commit message", -1);
+    append(content, scroll(entry));
+    const auto project = project_;
+    modal(GTK_WINDOW(window_), "Commit Project Changes", content,
+          {{"_Cancel", GTK_RESPONSE_CANCEL}, {"_Commit", GTK_RESPONSE_ACCEPT}},
+          [this, entry, project](int response) {
+        if (response != GTK_RESPONSE_ACCEPT || project_ != project || gitOperationRunning_) return;
+        GtkTextIter start, end;
+        auto *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(entry));
+        gtk_text_buffer_get_bounds(buffer, &start, &end);
+        auto *raw = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+        const auto message = QString::fromUtf8(raw).trimmed();
+        g_free(raw);
+        if (message.isEmpty()) { notice("Enter a commit message."); return; }
+        if (hasUnsavedDocuments()) { notice("Save open files before committing."); return; }
+        runGitOperation(GitOperation::Commit, message);
+    });
+    gtk_widget_grab_focus(entry);
+}
+
+void Window::showGitDiscardDialog(const QString &path, const QString &previous) {
+    closeGitFileMenu();
+    if (!gitHasChanges_ || gitOperationRunning_ || gitRoot_.isEmpty()) return;
+    const auto project = project_;
+    const auto root = gitRoot_;
+    const auto prompt = path.isEmpty()
+        ? QStringLiteral("Discard all Git changes in the open project?")
+        : QString("Discard Git changes to %1?").arg(path);
+    auto *text = label(prompt + "\nTracked files will be restored to the last commit and new files will be removed.");
+    gtk_label_set_wrap(GTK_LABEL(text), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(text), 54);
+    modal(GTK_WINDOW(window_), "Discard Git Changes", text,
+          {{"_Cancel", GTK_RESPONSE_CANCEL}, {"_Discard", GTK_RESPONSE_ACCEPT}},
+          [this, project, root, path, previous](int response) {
+        if (response != GTK_RESPONSE_ACCEPT || project_ != project || gitRoot_ != root || gitOperationRunning_) return;
+        const auto affected = [&](const QString &file) {
+            const auto relative = QDir(root).relativeFilePath(file);
+            return path.isEmpty() ? inScope(relative, QDir(root).relativeFilePath(project)) :
+                relative == path || relative == previous;
+        };
+        const bool unsaved = std::any_of(editors_.cbegin(), editors_.cend(), [&](const auto &editor) {
+            return editor->modified() && affected(editor->path);
+        }) || std::any_of(forms_.cbegin(), forms_.cend(), [&](const auto &form) {
+            return form->modified() && affected(form->path());
+        });
+        if (unsaved) { notice("Save or close the affected open files before discarding Git changes."); return; }
+        runGitOperation(GitOperation::Discard, {}, path);
+    });
+}
+
+void Window::runGitOperation(GitOperation operation, const QString &message, const QString &path) {
+    if (gitOperationRunning_ || gitRoot_.isEmpty()) return;
+    const auto root = gitRoot_;
+    const auto scope = QDir(root).relativeFilePath(project_);
+    const auto distribution = projectWsl::distribution(root);
+    gitWorker_.request_stop();
+    ++gitGeneration_;
+    closeGitFileMenu();
+    closeGitDiff();
+    gitOperationRunning_ = true;
+    updateGitActions();
+    setText(gitStatus_, operation == GitOperation::Commit ? "Committing…" : "Discarding…");
+    gitOperationWorker_ = std::jthread([this, operation, root, scope, distribution, path, message](std::stop_token stop) {
+        OperationResult result;
+        const auto status = readStatus(distribution, root, scope, stop);
+        if (status.code) {
+            result.error = gitFailure(status, "Could not read Git status.");
+        } else {
+            auto changes = parseStatus(status.output);
+            if (!path.isEmpty()) changes.removeIf([&](const Change &change) { return change.path != path; });
+            if (changes.isEmpty()) result.error = "There are no matching changes.";
+            else if (operation == GitOperation::Commit)
+                result = commitProject(distribution, root, scope, message, changes, stop);
+            else
+                result = discardProject(distribution, root, scope, changes, stop);
+        }
+        if (stop.stop_requested()) return;
+        for (auto &file : result.restored) file = QDir(root).absoluteFilePath(file);
+        QMetaObject::invokeMethod(this, [this, result = std::move(result)] {
+            gitOperationRunning_ = false;
+            if (closing_) return;
+            if (!result.restored.isEmpty()) {
+                reloadGitFiles(result.restored);
+                refreshProject();
+            }
+            refreshGit();
+            if (!result.error.isEmpty()) notice(result.error);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Window::reloadGitFiles(const QStringList &paths) {
+    struct Reopen { QString path; int line, column; };
+    QList<Reopen> reopen;
+    const auto *activeEditor = current();
+    const auto activePath = activeEditor ? activeEditor->path : currentForm() ? currentForm()->path() : QString{};
+    for (size_t i = editors_.size(); i > 0; --i) {
+        auto *editor = editors_[i - 1].get();
+        if (!paths.contains(editor->path) || editor->modified()) continue;
+        if (QFileInfo(editor->path).isFile()) reopen.append({editor->path, editor->line(), editor->column()});
+        removeEditor(editor);
+    }
+    for (size_t i = forms_.size(); i > 0; --i) {
+        auto *form = forms_[i - 1].get();
+        if (!paths.contains(form->path()) || form->modified()) continue;
+        if (QFileInfo(form->path()).isFile()) reopen.append({form->path(), 0, 0});
+        removeForm(form);
+    }
+    for (const auto &entry : reopen) {
+        if (!entry.line) openForm(entry.path);
+        else if (auto *editor = openFile(entry.path)) editor->goTo(entry.line, entry.column);
+    }
+    if (!activePath.isEmpty() && QFileInfo(activePath).isFile()) openPath(activePath);
 }
 
 void Window::openGitDiff(const QString &root, const QString &path, const QString &previous, bool added) {
@@ -315,7 +595,7 @@ void Window::openGitDiff(const QString &root, const QString &path, const QString
     gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), page);
     updateActions();
     gitDiffWorker_ = std::jthread([this, generation, root, path, previous, added](std::stop_token stop) {
-        auto comparison = compare(root, path, previous, added, stop);
+        auto comparison = compare(projectWsl::distribution(root), root, path, previous, added, stop);
         if (stop.stop_requested()) return;
         QMetaObject::invokeMethod(this, [this, generation, comparison = std::move(comparison)] {
             if (closing_ || generation != gitDiffGeneration_ || !gitDiff_) return;

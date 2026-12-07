@@ -4,7 +4,7 @@
 #include <array>
 
 namespace {
-enum class Backend { Console, OpenGL, Vulkan };
+enum class Backend { Console, OpenGL, Vulkan, Web };
 enum class Level { Starter, Triangle, Game };
 
 struct ProjectTemplate {
@@ -13,6 +13,8 @@ struct ProjectTemplate {
     const char *name;
     const char *target;
     const char *description;
+    const char *entry = "main.cpp";
+    const char *companion = nullptr;
 };
 
 constexpr std::array catalog{
@@ -30,9 +32,15 @@ constexpr std::array catalog{
         "A rotating triangle with SPIR-V shaders and SDL3 GPU on its Vulkan backend."},
     ProjectTemplate{Backend::Vulkan, Level::Game, "Ridge Run", "vulkan-ridge-run",
         "The 3D checkpoint race rendered with SPIR-V shaders on the SDL3 Vulkan backend."},
+    ProjectTemplate{Backend::Web, Level::Starter, "PHP", "php",
+        "A PHP page ready for the local development server and Xdebug.", "index.php"},
+    ProjectTemplate{Backend::Web, Level::Starter, "JavaScript", "javascript",
+        "An HTML page with a JavaScript file and an interactive counter.", "app.js", "index.html"},
+    ProjectTemplate{Backend::Web, Level::Starter, "HTML", "html",
+        "A static HTML page you can open directly in a browser.", "index.html"},
 };
 
-QByteArray resource(const char *name) {
+QByteArray resource(const QByteArray &name) {
     const auto path = QByteArray("/org/classiccpp/templates/") + name;
     auto *bytes = g_resources_lookup_data(path.constData(), G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr);
     if (!bytes) return {};
@@ -44,6 +52,21 @@ QByteArray resource(const char *name) {
 }
 
 QMap<QString, QByteArray> filesFor(const ProjectTemplate &spec) {
+    if (spec.backend == Backend::Web) {
+        const auto prefix = "web/" + QByteArray(spec.target) + '/';
+        QMap<QString, QByteArray> files{{spec.entry, resource(prefix + spec.entry)}};
+        if (spec.companion) files.insert(spec.companion, resource(prefix + spec.companion));
+        QByteArray readme = "# " + QByteArray(spec.name) + "\n\n" + spec.description + "\n\n";
+        if (QByteArray(spec.entry) == "index.php") {
+            readme += "From this folder, run `php -S 127.0.0.1:8000` and open "
+                "http://127.0.0.1:8000/ in your browser.\n";
+        } else {
+            readme += "Open `index.html` in your browser.\n";
+        }
+        files.insert("README.md", readme);
+        return files;
+    }
+
     const QByteArray target(spec.target);
     const bool graphics = spec.level != Level::Starter;
     QMap<QString, QByteArray> files;
@@ -99,7 +122,7 @@ QMap<QString, QByteArray> filesFor(const ProjectTemplate &spec) {
     }
     files["CMakeLists.txt"] = cmake;
     QByteArray readme = "# " + QByteArray(spec.name) + "\n\n" + spec.description +
-        "\n\nDependencies: " + dependencies + "\n\nBuild and run in Classic C++ with Ctrl+F5, or from a terminal:\n"
+        "\n\nDependencies: " + dependencies + "\n\nBuild and run in Visual CPP2 with Ctrl+F5, or from a terminal:\n"
         "\n```sh\ncmake -S . -B build\ncmake --build build\n./build/" + target + "\n```\n";
     if (spec.level == Level::Game) readme += "\nPass at least 6 of 8 checkpoints in 33 seconds. Steer with A/D or the arrow keys, accelerate with W/Up and brake with S/Down. The title bar shows the score and time. R restarts and Escape exits.\n";
     if (spec.level == Level::Triangle) readme += "\nUse Left/Right to change the rotation and Escape to exit.\n";
@@ -112,7 +135,7 @@ void Window::newProject() {
     using namespace widgets;
     auto *tabs = gtk_notebook_new();
     gtk_widget_set_size_request(tabs, 520, 325);
-    const std::array names{"C++", "OpenGL", "Vulkan"};
+    const std::array names{"C++", "OpenGL", "Vulkan", "Web"};
     std::array<GtkWidget *, names.size()> lists{};
     for (size_t i = 0; i < lists.size(); ++i) {
         lists[i] = gtk_list_box_new();
@@ -146,8 +169,11 @@ void Window::newProject() {
         if (!row) return;
         const auto selected = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(row), "project-template"));
         if (selected == 0 || selected > catalog.size()) return;
-        auto files = filesFor(catalog[selected - 1]);
+        const auto &spec = catalog[selected - 1];
+        auto files = filesFor(spec);
         choose(GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "Select an Empty Folder for the New Project", {},
-               [this, files = std::move(files)](const QString &path) { createProject(path, files); });
+               [this, files = std::move(files), entry = QString::fromLatin1(spec.entry)](const QString &path) {
+            createProject(path, files, entry);
+        });
     });
 }

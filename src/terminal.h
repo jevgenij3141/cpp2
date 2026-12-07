@@ -4,6 +4,7 @@
 #include <QStringList>
 #include <QStringDecoder>
 #include <functional>
+#include <memory>
 
 class Terminal final {
 public:
@@ -12,23 +13,37 @@ public:
     Terminal(const Terminal &) = delete;
     Terminal &operator=(const Terminal &) = delete;
     GtkWidget *widget() const { return root_; }
-    bool running() const { return child_ > 0; }
+    bool running() const;
     std::function<void()> onExit;
     bool launch(const QString &directory, const QString &program, const QStringList &arguments = {});
+    bool launchShell(const QString &directory);
+#ifndef Q_OS_WIN
     QString openDebuggerConsole();
+#endif
     void stop();
     void write(const QByteArray &data);
 
 private:
-    bool attach();
+    void resetDisplay();
+    void resetState();
+    void processExited(const QByteArray &status);
+    bool connected() const;
     void restartCursorBlink();
     void updateCursor();
     void resize();
-    bool flushInput();
     void append(const QByteArray &bytes);
     GtkWidget *root_;
     GtkWidget *view_;
     GtkTextBuffer *buffer_ = nullptr;
+#ifdef Q_OS_WIN
+    struct Console;
+    struct CloseConsole { void operator()(Console *console) const; };
+    std::unique_ptr<Console, CloseConsole> console_;
+    bool serviceConsole();
+    guint consoleSource_ = 0;
+#else
+    bool attach();
+    bool flushInput();
     int master_ = -1;
     int slave_ = -1;
     int child_ = -1;
@@ -36,6 +51,7 @@ private:
     guint writeSource_ = 0;
     guint childSource_ = 0;
     guint resizeSource_ = 0;
+#endif
     int rows_ = 0;
     int columns_ = 0;
     QByteArray pendingInput_;

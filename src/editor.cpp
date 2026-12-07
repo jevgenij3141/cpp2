@@ -1,10 +1,21 @@
 #include "editor.h"
+#include "language.h"
 
 #include <QRegularExpression>
+#include <gtksourceview/gtksource.h>
 #include <algorithm>
 #include <array>
 
 namespace {
+const char *sourceLanguage(Language language) {
+    switch (language) {
+    case Language::Php: return "php";
+    case Language::JavaScript: return "js";
+    case Language::Html: return "html";
+    default: return nullptr;
+    }
+}
+
 void apply(GtkTextBuffer *buffer, const char *tag, int line, int first, int last) {
     GtkTextIter from, to;
     gtk_text_buffer_get_iter_at_line_offset(buffer, &from, line, first);
@@ -20,12 +31,13 @@ int characterCount(const QString &line, int utf16) {
 
 Editor::Editor(QString file, const QString &contents)
     : path(std::move(file)), root_(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0)),
-      view_(gtk_text_view_new()), gutter_(gtk_drawing_area_new()),
+      view_(gtk_source_view_new()), gutter_(gtk_drawing_area_new()),
       buffer_(gtk_text_view_get_buffer(GTK_TEXT_VIEW(view_))) {
     g_object_ref_sink(root_);
     gtk_widget_set_hexpand(view_, TRUE);
     gtk_widget_set_vexpand(view_, TRUE);
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(view_), TRUE);
+    gtk_source_buffer_set_highlight_matching_brackets(GTK_SOURCE_BUFFER(buffer_), FALSE);
     gtk_widget_add_css_class(view_, "code-editor");
     auto *extraMenu = g_menu_new();
     auto *formatSection = g_menu_new();
@@ -88,13 +100,15 @@ Editor::Editor(QString file, const QString &contents)
     g_signal_connect(buffer_, "changed", reinterpret_cast<GCallback>(+[](GtkTextBuffer *, gpointer data) {
         auto &self = *static_cast<Editor *>(data);
         if (self.formatting_) return;
-        if (self.highlightSource_) g_source_remove(self.highlightSource_);
-        self.highlightSource_ = g_timeout_add(65, +[](gpointer editor) -> gboolean {
-            auto &self = *static_cast<Editor *>(editor);
-            self.highlightSource_ = 0;
-            self.highlight();
-            return G_SOURCE_REMOVE;
-        }, data);
+        if (languageForPath(self.path) == Language::Cpp) {
+            if (self.highlightSource_) g_source_remove(self.highlightSource_);
+            self.highlightSource_ = g_timeout_add(65, +[](gpointer editor) -> gboolean {
+                auto &self = *static_cast<Editor *>(editor);
+                self.highlightSource_ = 0;
+                self.highlight();
+                return G_SOURCE_REMOVE;
+            }, data);
+        }
         self.lineHighlights();
         self.scheduleCompletion();
         if (self.onChange) self.onChange();
@@ -254,9 +268,14 @@ void Editor::setPascalPalette(bool enabled) {
 
 void Editor::updatePalette() {
     GdkRGBA foreground;
-    gtk_widget_get_color(view_, &foreground);
+    gtk_widget_get_color(gutter_, &foreground);
     if (pascalPalette_) gdk_rgba_parse(&foreground, "#d0f0ff");
     const bool dark = 0.2126 * foreground.red + 0.7152 * foreground.green + 0.0722 * foreground.blue > 0.55;
+    if (sourceLanguage(languageForPath(path))) {
+        auto *manager = gtk_source_style_scheme_manager_get_default();
+        auto *scheme = gtk_source_style_scheme_manager_get_scheme(manager, dark ? "Adwaita-dark" : "Adwaita");
+        gtk_source_buffer_set_style_scheme(GTK_SOURCE_BUFFER(buffer_), scheme);
+    }
     const auto table = gtk_text_buffer_get_tag_table(buffer_);
     const std::array colors{
         std::array{"comment", "#24643a", "#92cc9a", "#8de6bd"},
@@ -363,6 +382,7 @@ void Editor::applyFormatting(const QList<Replacement> &edits) {
 void Editor::setHighlighting(bool enabled) {
     highlighting_ = enabled;
     highlight();
+    updatePalette();
 }
 
 void Editor::highlight() {
@@ -370,7 +390,14 @@ void Editor::highlight() {
     GtkTextIter start, end;
     gtk_text_buffer_get_bounds(buffer_, &start, &end);
     for (auto tag : tags) gtk_text_buffer_remove_tag_by_name(buffer_, tag, &start, &end);
-    if (!highlighting_) return;
+    const auto language = languageForPath(path);
+    const auto *id = sourceLanguage(language);
+    auto *source = GTK_SOURCE_BUFFER(buffer_);
+    auto *definition = id ? gtk_source_language_manager_get_language(gtk_source_language_manager_get_default(), id) : nullptr;
+    gtk_source_buffer_set_language(source, definition);
+    gtk_source_buffer_set_highlight_syntax(source, highlighting_ && definition);
+    if (!definition) gtk_source_buffer_set_style_scheme(source, nullptr);
+    if (!highlighting_ || language != Language::Cpp) return;
 
     static const QRegularExpression tokens(QStringLiteral(
         R"cpp((//.*|/\*)|(R"([^\s()\\]{0,16})\(|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(^\s*#\s*\w+)|\b(alignas|alignof|auto|bool|break|case|catch|char|char8_t|char16_t|char32_t|class|concept|const|consteval|constexpr|constinit|const_cast|continue|co_await|co_return|co_yield|decltype|default|delete|do|double|dynamic_cast|else|enum|explicit|export|extern|false|float|for|friend|goto|if|inline|int|long|mutable|namespace|new|noexcept|nullptr|operator|private|protected|public|register|reinterpret_cast|requires|return|short|signed|sizeof|static|static_assert|static_cast|struct|switch|template|this|thread_local|throw|true|try|typedef|typeid|typename|union|unsigned|using|virtual|void|volatile|wchar_t|while)\b|\b(0[xX][\da-fA-F']+|0[bB][01']+|\d[\d']*(?:\.\d[\d']*)?(?:[eE][+-]?\d+)?)[uUlLfF]*\b|\b([A-Za-z_]\w*)(?=\s*\())cpp"));

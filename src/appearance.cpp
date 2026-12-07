@@ -160,36 +160,54 @@ paned > separator { background-color: #456596; }
 
 constexpr const char *workshopStyle = R"(
 window, window.background, menubar, notebook, notebook > header {
-    background: #d4d4d6;
-    color: #252835;
+    background: #d4d0c8;
+    color: #212121;
 }
-menubar { border-bottom: 1px solid #828795; box-shadow: inset 0 1px #fafafa; }
-menubar.opaque-menu-popups > item { min-height: 0; padding: 2px 6px 2px 23px; }
+menubar { border-bottom: 1px solid #969188; box-shadow: inset 0 1px #ffffff; }
+menubar.opaque-menu-popups > item:nth-child(n) {
+    background-image: none;
+    min-height: 0;
+    padding: 2px 7px;
+}
 menubar, .workbench-status, .classic-panel-header, .project-tree, .workbench-toolbar, notebook tab {
     font-size: 9pt;
 }
 .workbench-toolbar, .workbench-toolbar.debug-toolbar {
     margin: 1px 2px;
     padding: 1px 2px;
-    background: #d4d4d6;
+    background: #d4d0c8;
     border: 1px solid;
-    border-color: #fafafa #828795 #828795 #fafafa;
+    border-color: #ffffff #969188 #969188 #ffffff;
 }
 button, notebook tab, dropdown > button {
-    background: #d4d4d6;
-    color: #252835;
+    background: #d4d0c8;
+    color: #212121;
     border: 1px solid;
-    border-color: #fafafa #828795 #828795 #fafafa;
+    border-color: #ffffff #8c877e #8c877e #ffffff;
     box-shadow: none;
 }
-button:hover { background: #e7e8ee; }
+button:hover { background: #e7e3db; }
 button:active, button:checked, .project-rail > button:checked {
-    background: #b8c2de;
-    border-color: #828795 #fafafa #fafafa #828795;
+    background: #c5c0b6;
+    border-color: #8c877e #ffffff #ffffff #8c877e;
 }
 button:disabled { color: #5d606b; }
 .workbench-toolbar > button, .classic-panel-header > button, .project-rail > button,
 notebook tab button.flat { padding: 1px 3px; min-height: 0; min-width: 0; }
+.main-toolbar > separator {
+    min-width: 1px;
+    margin: 2px 1px;
+    background: #969188;
+    box-shadow: 1px 0 #f7f5f0;
+}
+.main-toolbar .build-configuration {
+    background: #ffffff;
+    color: #212121;
+    opacity: 1;
+    padding: 0 5px;
+    border: 1px solid;
+    border-color: #969188 #ffffff #ffffff #969188;
+}
 .project-rail { margin: 1px; }
 .classic-panel-header { padding: 0 3px; }
 .project-tree { padding: 1px 2px; }
@@ -201,48 +219,50 @@ notebook > header { padding: 0 2px; }
 notebook > header > tabs { margin: 0; min-height: 18px; }
 notebook tab { min-height: 0; padding: 1px 5px; margin: 0; }
 notebook tab:checked {
-    background: #fbfbfd;
+    background: #ffffff;
     color: #203b81;
     box-shadow: inset 0 2px #586db0;
 }
 popover > contents, .project-rail, list, entry {
-    background: #e4e5e9;
-    color: #252835;
+    background: #e6e3de;
+    color: #212121;
 }
-.project-tree { background: #fbfbfd; color: #252835; }
+.project-tree { background: #ffffff; color: #212121; }
 menubar > item:hover, popover modelbutton:hover, row:selected {
     background: #2e488f;
     color: #ffffff;
 }
-textview.code-editor, textview.code-editor text {
-    background: #fbfbfd;
-    color: #222431;
-    caret-color: #222431;
+textview.code-editor, textview.code-editor text,
+textview.code-minimap, textview.code-minimap text {
+    background: #ffffff;
+    color: #000000;
+    caret-color: #000000;
 }
 textview.code-editor text selection {
-    background: #2e488f;
-    color: #ffffff;
+    background: #cce8ff;
+    color: #000000;
 }
+.code-gutter { background: #ffffff; color: #066555; }
 textview.workbench-terminal, textview.workbench-terminal text,
 textview.workbench-build-log, textview.workbench-build-log text {
-    background: #f3f4f8;
-    color: #252835;
+    background: #f5f5f5;
+    color: #212121;
 }
 .workbench-editor-frame {
     border: 1px solid;
-    border-color: #878b9b #fbfbfd #fbfbfd #878b9b;
+    border-color: #a0a0a0 #ffffff #ffffff #a0a0a0;
 }
 .workbench-status {
-    background: #d4d4d6;
+    background: #d4d0c8;
     box-shadow: inset 0 1px #fafafa;
     margin: 0 2px;
     padding: 1px 3px;
 }
-paned > separator { background: #9ca1ae; margin: 0; padding: 0; }
+paned > separator { background: #a7a29a; margin: 0; padding: 0; }
 paned.horizontal > separator { min-width: 4px; }
 paned.vertical > separator { min-height: 4px; }
-scrollbar { background: #e0e1e5; }
-scrollbar slider { background: #9ca5bc; border-radius: 0; }
+scrollbar { background: #e6e3de; }
+scrollbar slider { background: #a7a29a; border-radius: 0; }
 )";
 
 QByteArray panelHeaderStyle(const QString &theme) {
@@ -300,7 +320,13 @@ void Window::applyAppearance() {
     gtk_css_provider_load_from_string(appearanceStyle_, css.constData());
     const auto lineNumbers = projectValue("appearance/lineNumbers", true).toBool();
     const auto minimap = projectValue("appearance/minimap", true).toBool();
-    gtk_notebook_set_tab_pos(GTK_NOTEBOOK(outputTabs_), theme == "Workshop 98" ? GTK_POS_BOTTOM : GTK_POS_TOP);
+    const bool workshop = theme == "Workshop 98";
+    gtk_notebook_set_tab_pos(GTK_NOTEBOOK(outputTabs_), workshop ? GTK_POS_BOTTOM : GTK_POS_TOP);
+    for (auto *item = gtk_widget_get_first_child(mainToolbar_); item; item = gtk_widget_get_next_sibling(item)) {
+        if (!GTK_IS_BUTTON(item)) continue;
+        auto *caption = gtk_widget_get_last_child(gtk_button_get_child(GTK_BUTTON(item)));
+        if (GTK_IS_LABEL(caption)) gtk_widget_set_visible(caption, !workshop);
+    }
     for (const auto &editor : editors_) {
         editor->setLineNumbers(lineNumbers);
         editor->setMinimapVisible(minimap);

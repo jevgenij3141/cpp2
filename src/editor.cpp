@@ -61,6 +61,7 @@ Editor::Editor(QString file, const QString &contents)
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(view_), TRUE);
     gtk_source_buffer_set_highlight_matching_brackets(GTK_SOURCE_BUFFER(buffer_), FALSE);
     gtk_widget_add_css_class(view_, "code-editor");
+    gtk_widget_add_css_class(gutter_, "code-gutter");
     auto *extraMenu = g_menu_new();
     auto *formatSection = g_menu_new();
     g_menu_append(formatSection, "Format Code", "win.format-code");
@@ -83,8 +84,6 @@ Editor::Editor(QString file, const QString &contents)
     for (const auto *name : {"current", "execution", "comment", "string", "preprocessor",
                              "keyword", "number", "function"})
         gtk_text_buffer_create_tag(buffer_, name, nullptr);
-    auto *keyword = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(buffer_), "keyword");
-    g_object_set(keyword, "weight", PANGO_WEIGHT_BOLD, nullptr);
     g_signal_connect(view_, "map", reinterpret_cast<GCallback>(+[](GtkWidget *, gpointer data) {
         auto &editor = *static_cast<Editor *>(data);
         editor.updatePalette();
@@ -328,7 +327,7 @@ void Editor::updatePalette() {
     const bool pascalPalette = theme_ == "Pascal";
     const bool workshopPalette = theme_ == "Workshop 98";
     if (pascalPalette) gdk_rgba_parse(&foreground, "#d0f0ff");
-    if (workshopPalette) gdk_rgba_parse(&foreground, "#252e32");
+    if (workshopPalette) gdk_rgba_parse(&foreground, "#000000");
     const bool dark = 0.2126 * foreground.red + 0.7152 * foreground.green + 0.0722 * foreground.blue > 0.55;
     if (sourceLanguage(languageForPath(path))) {
         auto *manager = gtk_source_style_scheme_manager_get_default();
@@ -338,18 +337,20 @@ void Editor::updatePalette() {
     }
     const auto table = gtk_text_buffer_get_tag_table(buffer_);
     const std::array colors{
-        std::array{"comment", "#24643a", "#92cc9a", "#8de6bd", "#326034"},
-        std::array{"string", "#a32e35", "#ffadab", "#ffd987", "#943b31"},
-        std::array{"preprocessor", "#783681", "#dfa9ec", "#ffb8ef", "#754278"},
-        std::array{"keyword", "#233ca3", "#a7baff", "#fff272", "#244597"},
-        std::array{"number", "#7c510d", "#eec987", "#ffbf95", "#795223"},
-        std::array{"function", "#136172", "#81cfdf", "#8efaff", "#126473"},
+        std::array{"comment", "#24643a", "#92cc9a", "#8de6bd", "#008000"},
+        std::array{"string", "#a32e35", "#ffadab", "#ffd987", "#a31515"},
+        std::array{"preprocessor", "#783681", "#dfa9ec", "#ffb8ef", "#0000ff"},
+        std::array{"keyword", "#233ca3", "#a7baff", "#fff272", "#0000ff"},
+        std::array{"number", "#7c510d", "#eec987", "#ffbf95", "#000000"},
+        std::array{"function", "#136172", "#81cfdf", "#8efaff", "#000000"},
     };
     for (const auto &[name, light, darkColor, pascal, workshop] : colors) {
         const auto *value = workshopPalette ? workshop : pascalPalette ? pascal : dark ? darkColor : light;
         g_object_set(gtk_text_tag_table_lookup(table, name), "foreground", value, nullptr);
     }
-    foreground.alpha = 0.08;
+    g_object_set(gtk_text_tag_table_lookup(table, "keyword"), "weight",
+                 workshopPalette ? PANGO_WEIGHT_NORMAL : PANGO_WEIGHT_BOLD, nullptr);
+    foreground.alpha = workshopPalette ? 0.04 : 0.08;
     g_object_set(gtk_text_tag_table_lookup(table, "current"), "paragraph-background-rgba", &foreground, nullptr);
     GdkRGBA execution{0.95f, 0.64f, 0.15f, 0.25f};
     g_object_set(gtk_text_tag_table_lookup(table, "execution"), "paragraph-background-rgba", &execution, nullptr);

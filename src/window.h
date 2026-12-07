@@ -181,6 +181,7 @@ private:
     void populateRecent(GMenu *menu, const char *key);
     GMenu *recentFiles_ = nullptr;
     GtkWidget *menuBar_ = nullptr;
+    GtkWidget *mainToolbar_ = nullptr;
     GMenu *recentProjects_ = nullptr;
     std::optional<forms::Control> componentClipboard_;
     QSettings settings_;

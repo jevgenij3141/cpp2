@@ -514,7 +514,9 @@ void Window::makeLayout() {
     append(root, menuBar);
 
     auto *toolbar = box(GTK_ORIENTATION_HORIZONTAL, 4);
+    mainToolbar_ = toolbar;
     gtk_widget_add_css_class(toolbar, "workbench-toolbar");
+    gtk_widget_add_css_class(toolbar, "main-toolbar");
     append(toolbar, tool("new-file", "New", "New C++ file (Ctrl+N)", "new", false));
     append(toolbar, tool("open-project", "Open Project", "Open project folder (Ctrl+Shift+O)", "open", false));
     append(toolbar, tool("save", "Save", "Save current file (Ctrl+S)", "save", false));
@@ -537,6 +539,7 @@ void Window::makeLayout() {
     gtk_widget_set_hexpand(spring, TRUE);
     append(toolbar, spring);
     auto *configuration = label("Debug   •   Native", "dim-label");
+    gtk_widget_add_css_class(configuration, "build-configuration");
     append(toolbar, tool("git-panel", "Git", "Git branch and changes", "git-branch", false));
     append(toolbar, configuration);
     append(root, toolbar);

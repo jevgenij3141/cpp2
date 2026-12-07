@@ -1,28 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <style-scheme id="visual-cpp2-workshop-98" name="Workshop 98" version="1.0" parent-scheme="Adwaita">
   <author>Visual CPP2</author>
-  <style name="text" foreground="#222431" background="#fbfbfd"/>
-  <style name="cursor" foreground="#222431"/>
-  <style name="selection" foreground="#ffffff" background="#2e488f"/>
-  <style name="current-line" background="#eef0f7"/>
-  <style name="line-numbers" foreground="#555d75" background="#e4e5e9"/>
-  <style name="def:comment" foreground="#326034"/>
-  <style name="def:string" foreground="#943b31"/>
-  <style name="def:character" foreground="#943b31"/>
-  <style name="def:special-char" foreground="#754278"/>
-  <style name="def:statement" foreground="#244597" bold="true"/>
-  <style name="def:type" foreground="#244597"/>
-  <style name="def:keyword" foreground="#244597" bold="true"/>
-  <style name="def:constant" foreground="#795223"/>
-  <style name="def:boolean" foreground="#244597"/>
-  <style name="def:number" foreground="#795223"/>
-  <style name="def:decimal" foreground="#795223"/>
-  <style name="def:floating-point" foreground="#795223"/>
-  <style name="def:base-n-integer" foreground="#795223"/>
-  <style name="def:preprocessor" foreground="#754278"/>
-  <style name="def:function" foreground="#126473"/>
-  <style name="def:identifier" foreground="#126473"/>
-  <style name="html:tag" foreground="#244597" bold="true"/>
-  <style name="html:attrib-name" foreground="#126473"/>
-  <style name="html:attrib-value" foreground="#943b31"/>
+  <style name="text" foreground="#000000" background="#ffffff"/>
+  <style name="cursor" foreground="#000000"/>
+  <style name="selection" foreground="#000000" background="#cce8ff"/>
+  <style name="current-line" background="#f5f5f5"/>
+  <style name="line-numbers" foreground="#066555" background="#ffffff"/>
+  <style name="def:comment" foreground="#008000"/>
+  <style name="def:string" foreground="#a31515"/>
+  <style name="def:character" foreground="#a31515"/>
+  <style name="def:special-char" foreground="#a31515"/>
+  <style name="def:statement" foreground="#0000ff" bold="false"/>
+  <style name="def:type" foreground="#066555" bold="false"/>
+  <style name="def:keyword" foreground="#0000ff" bold="false"/>
+  <style name="def:constant" foreground="#000000"/>
+  <style name="def:boolean" foreground="#0000ff"/>
+  <style name="def:number" foreground="#000000"/>
+  <style name="def:decimal" foreground="#000000"/>
+  <style name="def:floating-point" foreground="#000000"/>
+  <style name="def:base-n-integer" foreground="#000000"/>
+  <style name="def:preprocessor" foreground="#0000ff"/>
+  <style name="def:function" foreground="#000000"/>
+  <style name="def:identifier" foreground="#000000"/>
+  <style name="html:tag" foreground="#0000ff"/>
+  <style name="html:attrib-name" foreground="#066555"/>
+  <style name="html:attrib-value" foreground="#a31515"/>
 </style-scheme>

@@ -87,10 +87,22 @@ GtkWidget *Window::makeProjectSidebar(GtkWidget *project) {
     gtk_widget_set_hexpand(searchEntry_, TRUE);
     append(queryRow, searchEntry_);
     auto *submit = iconButton("find");
-    gtk_widget_set_tooltip_text(submit, "Search Project");
+    gtk_widget_set_tooltip_text(submit, "Search");
     click(submit, [this] { startProjectSearch(); });
     append(queryRow, submit);
     append(heading, queryRow);
+    searchScopeRow_ = box(GTK_ORIENTATION_HORIZONTAL, 4);
+    searchScopeLabel_ = label({}, "dim-label");
+    gtk_label_set_ellipsize(GTK_LABEL(searchScopeLabel_), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_widget_set_hexpand(searchScopeLabel_, TRUE);
+    append(searchScopeRow_, searchScopeLabel_);
+    auto *clearScope = iconButton("close");
+    gtk_widget_set_tooltip_text(clearScope, "Search Entire Project");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(clearScope), GTK_ACCESSIBLE_PROPERTY_LABEL, "Search Entire Project", -1);
+    click(clearScope, [this] { searchInDirectory(project_); });
+    append(searchScopeRow_, clearScope);
+    gtk_widget_set_visible(searchScopeRow_, FALSE);
+    append(heading, searchScopeRow_);
     searchPartial_ = gtk_check_button_new_with_label("Match part of word");
     append(heading, searchPartial_);
     searchStatus_ = label({}, "dim-label");
@@ -111,11 +123,7 @@ GtkWidget *Window::makeProjectSidebar(GtkWidget *project) {
         gtk_stack_set_visible_child_name(GTK_STACK(sidebarStack_), "project");
         scheduleDockLayout();
     });
-    click(searchMode_, [this] {
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(searchMode_), TRUE);
-        gtk_stack_set_visible_child_name(GTK_STACK(sidebarStack_), "search");
-        gtk_widget_grab_focus(searchEntry_);
-    });
+    click(searchMode_, [this] { openProjectSearchPanel(); });
     g_signal_connect(searchEntry_, "activate", reinterpret_cast<GCallback>(+[](GtkEntry *, gpointer data) {
         static_cast<Window *>(data)->startProjectSearch();
     }), this);
@@ -149,12 +157,40 @@ void Window::updateSidebarSections() {
 }
 
 void Window::resetProjectSearch() {
+    setProjectSearchDirectory({});
     searchWorker_.request_stop();
     ++searchGeneration_;
     clearResults(searchList_);
     setText(searchStatus_, {});
     gtk_editable_set_text(GTK_EDITABLE(searchEntry_), searchText_.toUtf8().constData());
     gtk_check_button_set_active(GTK_CHECK_BUTTON(searchPartial_), projectValue("project/searchPartial", false).toBool());
+}
+
+void Window::openProjectSearchPanel() {
+    showPanel(PanelId::Project, true);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(searchMode_), TRUE);
+    gtk_stack_set_visible_child_name(GTK_STACK(sidebarStack_), "search");
+    gtk_widget_grab_focus(searchEntry_);
+}
+
+void Window::searchInDirectory(const QString &directory) {
+    setProjectSearchDirectory(directory == project_ ? QString{} : directory);
+    openProjectSearchPanel();
+    gtk_editable_select_region(GTK_EDITABLE(searchEntry_), 0, -1);
+}
+
+void Window::setProjectSearchDirectory(const QString &directory) {
+    if (searchDirectory_ == directory) return;
+    searchDirectory_ = directory;
+    searchWorker_.request_stop();
+    ++searchGeneration_;
+    clearResults(searchList_);
+    setText(searchStatus_, {});
+    gtk_widget_set_visible(searchScopeRow_, !directory.isEmpty());
+    const auto caption = directory.isEmpty() ? QString{} : QString("In %1").arg(relativeProjectPath(directory));
+    setText(searchScopeLabel_, caption);
+    gtk_widget_set_tooltip_text(searchScopeLabel_, caption.toUtf8().constData());
+    gtk_entry_set_placeholder_text(GTK_ENTRY(searchEntry_), directory.isEmpty() ? "Find in project" : "Find in folder");
 }
 
 void Window::showProjectSearch() {
@@ -172,6 +208,7 @@ void Window::showProjectSearch() {
     modal(GTK_WINDOW(window_), "Advanced Search", content, {{"_Cancel", GTK_RESPONSE_CANCEL},
         {"_Search", GTK_RESPONSE_ACCEPT}}, [this, query, partial, project](int response) {
         if (response != GTK_RESPONSE_ACCEPT || project_ != project) return;
+        setProjectSearchDirectory({});
         gtk_editable_set_text(GTK_EDITABLE(searchEntry_), gtk_editable_get_text(GTK_EDITABLE(query)));
         gtk_check_button_set_active(GTK_CHECK_BUTTON(searchPartial_), gtk_check_button_get_active(GTK_CHECK_BUTTON(partial)));
         startProjectSearch();
@@ -179,16 +216,17 @@ void Window::showProjectSearch() {
 }
 
 void Window::startProjectSearch() {
-    showPanel(PanelId::Project, true);
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(searchMode_), TRUE);
-    gtk_stack_set_visible_child_name(GTK_STACK(sidebarStack_), "search");
+    openProjectSearchPanel();
     searchWorker_.request_stop();
     const auto generation = ++searchGeneration_;
     clearResults(searchList_);
     const auto query = QString::fromUtf8(gtk_editable_get_text(GTK_EDITABLE(searchEntry_)));
     if (query.isEmpty()) {
         setText(searchStatus_, "Enter text to search.");
-        gtk_widget_grab_focus(searchEntry_);
+        return;
+    }
+    if (!searchDirectory_.isEmpty() && projectDirectory(searchDirectory_) != searchDirectory_) {
+        setText(searchStatus_, "This folder is unavailable. Select another folder or search the entire project.");
         return;
     }
     const bool partial = gtk_check_button_get_active(GTK_CHECK_BUTTON(searchPartial_));
@@ -200,11 +238,12 @@ void Window::startProjectSearch() {
         const auto relative = relativeProjectPath(editor->path);
         if (!relative.isEmpty()) buffers.insert(relative, editor->text());
     }
-    searchWorker_ = std::jthread([this, generation, project = project_, query, partial, buffers = std::move(buffers)](std::stop_token stop) {
+    const auto scope = searchDirectory_.isEmpty() ? project_ : searchDirectory_;
+    searchWorker_ = std::jthread([this, generation, project = project_, scope, query, partial, buffers = std::move(buffers)](std::stop_token stop) {
         const auto escaped = QRegularExpression::escape(query);
         const QRegularExpression pattern(partial ? escaped : "(?<![\\p{L}\\p{M}\\p{N}_])" + escaped + "(?![\\p{L}\\p{M}\\p{N}_])");
         const QDir root(project);
-        QStringList directories{project};
+        QStringList directories{scope};
         QList<SearchHit> hits;
         while (!directories.isEmpty() && !stop.stop_requested() && hits.size() <= maxHits) {
             const auto directory = directories.takeLast();
@@ -213,7 +252,8 @@ void Window::startProjectSearch() {
             for (const auto &entry : entries) {
                 if (stop.stop_requested() || hits.size() > maxHits) break;
                 if (entry.isDir()) {
-                    if (searchableDirectory(entry.fileName()) && !QDir(entry.absoluteFilePath()).exists("CMakeCache.txt"))
+                    if (!entry.isJunction() && searchableDirectory(entry.fileName()) &&
+                        !QDir(entry.absoluteFilePath()).exists("CMakeCache.txt"))
                         directories.append(entry.absoluteFilePath());
                     continue;
                 }

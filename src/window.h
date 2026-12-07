@@ -127,6 +127,9 @@ private:
     void find(bool backwards = false);
     GtkWidget *makeProjectSidebar(GtkWidget *project);
     void showProjectSearch();
+    void openProjectSearchPanel();
+    void searchInDirectory(const QString &directory);
+    void setProjectSearchDirectory(const QString &directory);
     void startProjectSearch();
     void resetProjectSearch();
     struct SearchHit;
@@ -196,7 +199,7 @@ private:
     QString project_;
     ProjectOptions options_;
     QString buildDirectory_;
-    QString searchText_;
+    QString searchText_, searchDirectory_;
     std::jthread searchWorker_;
     std::jthread gitWorker_, gitDiffWorker_, gitOperationWorker_;
     unsigned gitGeneration_ = 0, gitDiffGeneration_ = 0;
@@ -207,6 +210,7 @@ private:
     unsigned searchGeneration_ = 0;
     GtkWidget *sidebarStack_ = nullptr, *projectMode_ = nullptr, *searchMode_ = nullptr;
     GtkWidget *searchEntry_ = nullptr, *searchPartial_ = nullptr, *searchList_ = nullptr, *searchStatus_ = nullptr;
+    GtkWidget *searchScopeRow_ = nullptr, *searchScopeLabel_ = nullptr;
     Launch pendingLaunch_ = Launch::None;
     bool closing_ = false;
     bool lineHighlighting_ = true;

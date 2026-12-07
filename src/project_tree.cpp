@@ -292,6 +292,8 @@ void Window::showProjectMenu(const QString &path, GtkWidget *anchor, double x, d
         g_object_unref(file);
 #endif
     });
+    if (!directory.isEmpty() && (path.isEmpty() || directory == path))
+        command("Search in This Folder", "find", true, [this, directory] { searchInDirectory(directory); });
     separator();
     command("Delete", "remove", items, [this] { deleteProjectItems(); });
     gtk_popover_popup(GTK_POPOVER(menu));

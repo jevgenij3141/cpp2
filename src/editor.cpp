@@ -53,7 +53,7 @@ int characterCount(const QString &line, int utf16) {
 
 Editor::Editor(QString file, const QString &contents)
     : path(std::move(file)), root_(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0)),
-      view_(gtk_source_view_new()), gutter_(gtk_drawing_area_new()),
+      view_(gtk_source_view_new()), minimap_(gtk_source_map_new()), gutter_(gtk_drawing_area_new()),
       buffer_(gtk_text_view_get_buffer(GTK_TEXT_VIEW(view_))) {
     g_object_ref_sink(root_);
     gtk_widget_set_hexpand(view_, TRUE);
@@ -116,6 +116,7 @@ Editor::Editor(QString file, const QString &contents)
     auto *scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), view_);
     mergeOverlay_ = gtk_overlay_new();
+    gtk_widget_add_css_class(mergeOverlay_, "workbench-editor-frame");
     gtk_widget_set_hexpand(mergeOverlay_, TRUE);
     gtk_widget_set_vexpand(mergeOverlay_, TRUE);
     gtk_overlay_set_child(GTK_OVERLAY(mergeOverlay_), scroll);
@@ -128,6 +129,11 @@ Editor::Editor(QString file, const QString &contents)
     }), nullptr);
     gtk_box_append(GTK_BOX(root_), gutter_);
     gtk_box_append(GTK_BOX(root_), mergeOverlay_);
+    gtk_source_map_set_view(GTK_SOURCE_MAP(minimap_), GTK_SOURCE_VIEW(view_));
+    gtk_widget_add_css_class(minimap_, "code-minimap");
+    gtk_widget_set_tooltip_text(minimap_, "Click or drag to scroll the editor");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(minimap_), GTK_ACCESSIBLE_PROPERTY_LABEL, "Code minimap", -1);
+    gtk_box_append(GTK_BOX(root_), minimap_);
     auto *vertical = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll));
     auto *horizontal = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroll));
     g_signal_connect_swapped(vertical, "value-changed",
@@ -309,6 +315,10 @@ void Editor::lineHighlights() {
 
 void Editor::setTheme(const QString &theme) {
     theme_ = theme;
+    const bool compact = theme == "Workshop 98";
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(view_), compact ? 2 : 5);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(view_), compact ? 4 : 7);
+    setLineNumbers(lineNumbers_);
     updatePalette();
 }
 
@@ -408,8 +418,12 @@ void Editor::draw(cairo_t *cr, int height) {
 
 void Editor::setLineNumbers(bool show) {
     lineNumbers_ = show;
-    gtk_widget_set_size_request(gutter_, show ? 48 : 20, -1);
-    updatePalette();
+    gtk_widget_set_size_request(gutter_, show ? (theme_ == "Workshop 98" ? 36 : 48) : 20, -1);
+    gtk_widget_queue_draw(gutter_);
+}
+
+void Editor::setMinimapVisible(bool show) {
+    gtk_widget_set_visible(minimap_, show);
 }
 
 void Editor::applyFormatting(const QList<Replacement> &edits) {

@@ -48,7 +48,6 @@ struct Window::SearchHit {
 GtkWidget *Window::makeProjectSidebar(GtkWidget *project) {
     auto *body = box(GTK_ORIENTATION_HORIZONTAL);
     auto *rail = box(GTK_ORIENTATION_VERTICAL, 4);
-    margins(rail, 3);
     gtk_widget_add_css_class(rail, "project-rail");
     const auto mode = [&](const char *role, const char *description) {
         auto *toggle = gtk_toggle_button_new();

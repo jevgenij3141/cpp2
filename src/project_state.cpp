@@ -184,6 +184,7 @@ void Window::saveProjectState() {
     projectState_->setValue("appearance/iconPack", projectValue("appearance/iconPack", "Theme Default"));
     projectState_->setValue("appearance/editorFontSize", projectValue("appearance/editorFontSize", 11));
     projectState_->setValue("appearance/lineNumbers", projectValue("appearance/lineNumbers", true));
+    projectState_->setValue("appearance/minimap", projectValue("appearance/minimap", true));
     projectState_->setValue("project/formatStyle", projectValue("project/formatStyle", "file"));
     projectState_->setValue("project/formatFallback", projectValue("project/formatFallback", "LLVM"));
     projectState_->setValue("project/buildCommand", options_.command);

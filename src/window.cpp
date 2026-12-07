@@ -539,7 +539,6 @@ void Window::makeLayout() {
     auto *configuration = label("Debug   •   Native", "dim-label");
     append(toolbar, tool("git-panel", "Git", "Git branch and changes", "git-branch", false));
     append(toolbar, configuration);
-    margins(toolbar, 5);
     append(root, toolbar);
     append(root, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
 
@@ -687,6 +686,7 @@ void Window::makeLayout() {
     auto *output = box(GTK_ORIENTATION_VERTICAL);
     auto *controls = box(GTK_ORIENTATION_HORIZONTAL, 3);
     gtk_widget_add_css_class(controls, "workbench-toolbar");
+    gtk_widget_add_css_class(controls, "debug-toolbar");
     append(controls, tool("continue", "Continue", "Continue execution (F5)", "run", false));
     append(controls, tool("pause", "Pause", "Pause execution (F6)", "pause", false));
     auto *stop = tool("stop", "Stop Debugging", "Stop debugger (Shift+F5)", "stop", false);
@@ -697,7 +697,6 @@ void Window::makeLayout() {
     append(controls, tool("step-out", "Step Out", "Step out (Shift+F11)", "up", false));
     append(controls, gtk_separator_new(GTK_ORIENTATION_VERTICAL));
     append(controls, tool("cancel-build", "Cancel Build", "Cancel current build", "cancel", false));
-    margins(controls, 4);
     append(output, controls);
     outputTabs_ = gtk_notebook_new();
     gtk_widget_set_vexpand(outputTabs_, TRUE);
@@ -705,6 +704,7 @@ void Window::makeLayout() {
     gtk_text_view_set_editable(GTK_TEXT_VIEW(log_), FALSE);
     gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(log_), FALSE);
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(log_), TRUE);
+    gtk_widget_add_css_class(log_, "workbench-build-log");
     gtk_text_view_set_left_margin(GTK_TEXT_VIEW(log_), 7);
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(log_), 5);
     auto *logClick = gtk_gesture_click_new();
@@ -743,7 +743,6 @@ void Window::makeLayout() {
     append(status, statusFile_);
     append(status, statusPosition_);
     append(status, label("UTF-8"));
-    margins(status, 5);
     append(root, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
     append(root, status);
     lineHighlighting_ = settings_.value("editor/highlighting", true).toBool();

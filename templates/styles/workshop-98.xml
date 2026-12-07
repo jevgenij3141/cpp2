@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <style-scheme id="visual-cpp2-workshop-98" name="Workshop 98" version="1.0" parent-scheme="Adwaita">
   <author>Visual CPP2</author>
-  <style name="text" foreground="#24292c" background="#fcfaf2"/>
-  <style name="cursor" foreground="#24292c"/>
-  <style name="selection" foreground="#ffffff" background="#285d62"/>
-  <style name="current-line" background="#eeeee3"/>
-  <style name="line-numbers" foreground="#526068" background="#e9ebe3"/>
+  <style name="text" foreground="#222431" background="#fbfbfd"/>
+  <style name="cursor" foreground="#222431"/>
+  <style name="selection" foreground="#ffffff" background="#2e488f"/>
+  <style name="current-line" background="#eef0f7"/>
+  <style name="line-numbers" foreground="#555d75" background="#e4e5e9"/>
   <style name="def:comment" foreground="#326034"/>
   <style name="def:string" foreground="#943b31"/>
   <style name="def:character" foreground="#943b31"/>

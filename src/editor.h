@@ -35,6 +35,7 @@ public:
     };
     void applyFormatting(const QList<Replacement> &edits);
     void setLineNumbers(bool show);
+    void setMinimapVisible(bool show);
     void setTheme(const QString &theme);
     static int firstMergeConflictLine(const QString &text);
     void setMergeConflictMode(bool enabled);
@@ -69,6 +70,7 @@ private:
     GtkWidget *mergeOverlay_ = nullptr;
     GtkWidget *root_;
     GtkWidget *view_;
+    GtkWidget *minimap_;
     GtkWidget *gutter_;
     GtkSettings *settings_;
     GtkTextBuffer *buffer_;

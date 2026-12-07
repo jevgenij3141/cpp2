@@ -349,6 +349,7 @@ Editor *Window::openFile(const QString &file) {
     pointer->setHighlighting(lineHighlighting_);
     pointer->setTheme(projectValue("appearance/theme").toString());
     pointer->setLineNumbers(projectValue("appearance/lineNumbers", true).toBool());
+    pointer->setMinimapVisible(projectValue("appearance/minimap", true).toBool());
     if (isCpp(path)) {
         pointer->setCompletion(&completion_);
         completion_.update(path, QString::fromUtf8(bytes));

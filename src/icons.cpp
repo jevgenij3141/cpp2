@@ -231,6 +231,8 @@ GdkTexture *makeTexture(const QString &role, const QString &pack, int size) {
 }
 
 void update(GtkImage *image, const QString &role, const QString &pack) {
+    const int size = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(image), "workbench-icon-size"));
+    gtk_image_set_pixel_size(image, pack == "Workshop 98" ? std::min(size, 16) : size);
     if (pack == "System" && role != "git-branch" && role != "git-conflict" && !role.startsWith("ext:")) {
         gtk_image_set_from_icon_name(image,systemIcons.value(role,"text-x-generic"));
         return;
@@ -253,7 +255,7 @@ GIcon *menuIcon(const QString &role, const QString &pack) {
 
 GtkWidget *image(const QString &role, const QString &pack, int size) {
     auto *widget = gtk_image_new();
-    gtk_image_set_pixel_size(GTK_IMAGE(widget),size);
+    g_object_set_data(G_OBJECT(widget), "workbench-icon-size", GINT_TO_POINTER(size));
     setRole(GTK_IMAGE(widget),role,pack);
     return widget;
 }

@@ -1,12 +1,34 @@
 #include "editor.h"
 #include "language.h"
 
+#include <QFile>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <gtksourceview/gtksource.h>
 #include <algorithm>
 #include <array>
 
 namespace {
+GtkSourceStyleScheme *workshopStyleScheme() {
+    static auto *manager = []() -> GtkSourceStyleSchemeManager * {
+        static QTemporaryDir directory;
+        if (!directory.isValid()) return nullptr;
+        auto *resource = g_resources_lookup_data("/org/classiccpp/styles/workshop-98.xml", G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr);
+        if (!resource) return nullptr;
+        gsize size = 0;
+        const auto *data = static_cast<const char *>(g_bytes_get_data(resource, &size));
+        QFile file(directory.filePath("workshop-98.xml"));
+        const bool written = file.open(QIODevice::WriteOnly) && file.write(data, qint64(size)) == qint64(size) && file.flush();
+        g_bytes_unref(resource);
+        if (!written) return nullptr;
+        file.close();
+        auto *manager = gtk_source_style_scheme_manager_get_default();
+        gtk_source_style_scheme_manager_append_search_path(manager, directory.path().toUtf8().constData());
+        return manager;
+    }();
+    return manager ? gtk_source_style_scheme_manager_get_scheme(manager, "visual-cpp2-workshop-98") : nullptr;
+}
+
 const char *sourceLanguage(Language language) {
     switch (language) {
     case Language::Php: return "php";
@@ -285,32 +307,38 @@ void Editor::lineHighlights() {
     gtk_widget_queue_draw(gutter_);
 }
 
-void Editor::setPascalPalette(bool enabled) {
-    pascalPalette_ = enabled;
+void Editor::setTheme(const QString &theme) {
+    theme_ = theme;
     updatePalette();
 }
 
 void Editor::updatePalette() {
     GdkRGBA foreground;
     gtk_widget_get_color(gutter_, &foreground);
-    if (pascalPalette_) gdk_rgba_parse(&foreground, "#d0f0ff");
+    const bool pascalPalette = theme_ == "Pascal";
+    const bool workshopPalette = theme_ == "Workshop 98";
+    if (pascalPalette) gdk_rgba_parse(&foreground, "#d0f0ff");
+    if (workshopPalette) gdk_rgba_parse(&foreground, "#252e32");
     const bool dark = 0.2126 * foreground.red + 0.7152 * foreground.green + 0.0722 * foreground.blue > 0.55;
     if (sourceLanguage(languageForPath(path))) {
         auto *manager = gtk_source_style_scheme_manager_get_default();
-        auto *scheme = gtk_source_style_scheme_manager_get_scheme(manager, dark ? "Adwaita-dark" : "Adwaita");
+        auto *scheme = workshopPalette ? workshopStyleScheme() : nullptr;
+        if (!scheme) scheme = gtk_source_style_scheme_manager_get_scheme(manager, dark ? "Adwaita-dark" : "Adwaita");
         gtk_source_buffer_set_style_scheme(GTK_SOURCE_BUFFER(buffer_), scheme);
     }
     const auto table = gtk_text_buffer_get_tag_table(buffer_);
     const std::array colors{
-        std::array{"comment", "#24643a", "#92cc9a", "#8de6bd"},
-        std::array{"string", "#a32e35", "#ffadab", "#ffd987"},
-        std::array{"preprocessor", "#783681", "#dfa9ec", "#ffb8ef"},
-        std::array{"keyword", "#233ca3", "#a7baff", "#fff272"},
-        std::array{"number", "#7c510d", "#eec987", "#ffbf95"},
-        std::array{"function", "#136172", "#81cfdf", "#8efaff"},
+        std::array{"comment", "#24643a", "#92cc9a", "#8de6bd", "#326034"},
+        std::array{"string", "#a32e35", "#ffadab", "#ffd987", "#943b31"},
+        std::array{"preprocessor", "#783681", "#dfa9ec", "#ffb8ef", "#754278"},
+        std::array{"keyword", "#233ca3", "#a7baff", "#fff272", "#244597"},
+        std::array{"number", "#7c510d", "#eec987", "#ffbf95", "#795223"},
+        std::array{"function", "#136172", "#81cfdf", "#8efaff", "#126473"},
     };
-    for (const auto &[name, light, darkColor, pascal] : colors)
-        g_object_set(gtk_text_tag_table_lookup(table, name), "foreground", pascalPalette_ ? pascal : dark ? darkColor : light, nullptr);
+    for (const auto &[name, light, darkColor, pascal, workshop] : colors) {
+        const auto *value = workshopPalette ? workshop : pascalPalette ? pascal : dark ? darkColor : light;
+        g_object_set(gtk_text_tag_table_lookup(table, name), "foreground", value, nullptr);
+    }
     foreground.alpha = 0.08;
     g_object_set(gtk_text_tag_table_lookup(table, "current"), "paragraph-background-rgba", &foreground, nullptr);
     GdkRGBA execution{0.95f, 0.64f, 0.15f, 0.25f};

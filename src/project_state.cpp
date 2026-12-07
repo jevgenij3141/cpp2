@@ -181,7 +181,7 @@ void Window::saveProjectState() {
     projectState_->setValue("editor/highlighting", lineHighlighting_);
     // Materialize previous global defaults into the portable project file.
     projectState_->setValue("appearance/theme", projectValue("appearance/theme", "System"));
-    projectState_->setValue("appearance/iconPack", projectValue("appearance/iconPack", "System"));
+    projectState_->setValue("appearance/iconPack", projectValue("appearance/iconPack", "Theme Default"));
     projectState_->setValue("appearance/editorFontSize", projectValue("appearance/editorFontSize", 11));
     projectState_->setValue("appearance/lineNumbers", projectValue("appearance/lineNumbers", true));
     projectState_->setValue("project/formatStyle", projectValue("project/formatStyle", "file"));

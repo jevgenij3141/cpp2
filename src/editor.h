@@ -35,7 +35,7 @@ public:
     };
     void applyFormatting(const QList<Replacement> &edits);
     void setLineNumbers(bool show);
-    void setPascalPalette(bool enabled);
+    void setTheme(const QString &theme);
     static int firstMergeConflictLine(const QString &text);
     void setMergeConflictMode(bool enabled);
     std::function<void()> onChange;
@@ -50,7 +50,7 @@ private:
     void applyCompletion(int index);
     void highlight();
     void updatePalette();
-    bool pascalPalette_ = false;
+    QString theme_;
     void lineHighlights();
     void draw(cairo_t *context, int height);
     void queueMergeConflictRefresh();

@@ -1,4 +1,7 @@
 <gresources>
+  <gresource prefix="/org/classiccpp/styles">
+    <file alias="workshop-98.xml">styles/workshop-98.xml</file>
+  </gresource>
   <gresource prefix="/org/classiccpp/templates">
     <file>console.cpp</file>
     <file>graphics-main.cpp</file>

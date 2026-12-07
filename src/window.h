@@ -57,6 +57,7 @@ private:
     static bool isTranslationUnit(const QString &path);
     void makeActions();
     void makeLayout();
+    void updateMenuIcons();
     GtkWidget *makePalette();
     void setSidebarSectionCollapsed(bool components, bool collapsed);
     void updateSidebarSections();
@@ -179,6 +180,7 @@ private:
     void rememberRecent(GMenu *menu, const char *key, const QString &path);
     void populateRecent(GMenu *menu, const char *key);
     GMenu *recentFiles_ = nullptr;
+    GtkWidget *menuBar_ = nullptr;
     GMenu *recentProjects_ = nullptr;
     std::optional<forms::Control> componentClipboard_;
     QSettings settings_;

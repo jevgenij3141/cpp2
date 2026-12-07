@@ -26,13 +26,13 @@ void setApplicationIcon(GtkWidget *widget, GtkApplication *application) {
     g_list_free(icons);
 }
 
-void setMenuIcon(GMenuItem *item, const char *name) {
-    auto *icon = g_themed_icon_new_with_default_fallbacks(name);
+void setMenuIcon(GMenuItem *item, const char *name, const QString &pack, const QString &role) {
+    auto *icon = pack == "Workshop 98" ? icons::menuIcon(role, pack) : g_themed_icon_new_with_default_fallbacks(name);
     g_menu_item_set_icon(item, icon);
     g_object_unref(icon);
 }
 
-void gMenuItem(GMenu *menu, const char *label, const char *action) {
+void gMenuItem(GMenu *menu, const char *label, const char *action, const QString &pack) {
     static const QHash<QByteArray, const char *> icons{
         {"new-file", "document-new-symbolic"}, {"new-project", "folder-new-symbolic"},
         {"new-form", "window-new-symbolic"}, {"open-file", "document-open-symbolic"},
@@ -58,14 +58,28 @@ void gMenuItem(GMenu *menu, const char *label, const char *action) {
         {"restart-terminal", "utilities-terminal-symbolic"}, {"about", "help-about-symbolic"},
     };
     auto *item = g_menu_item_new(label, (QByteArray("win.") + action).constData());
-    setMenuIcon(item, icons.value(action, "emblem-system-symbolic"));
+    static const QHash<QByteArray, QString> roles{
+        {"new-file", "new"}, {"new-project", "folder"}, {"new-form", "new"},
+        {"open-file", "open"}, {"open-project", "folder-open"}, {"save", "save"},
+        {"save-as", "save"}, {"save-all", "save"}, {"close-file", "close"}, {"quit", "close"},
+        {"undo", "refresh"}, {"redo", "refresh"}, {"cut", "cut"}, {"copy", "copy"}, {"paste", "paste"},
+        {"find", "find"}, {"find-next", "down"}, {"find-previous", "up"}, {"goto", "next"},
+        {"format-code", "format"}, {"breakpoint", "stop"}, {"project-panel", "folder"},
+        {"debug-panel", "debug"}, {"output-panel", "terminal"}, {"refresh", "refresh"}, {"build", "build"},
+        {"run", "run"}, {"cancel-build", "cancel"}, {"stop-program", "stop"}, {"debug", "debug"},
+        {"listen-xdebug", "debug"}, {"continue", "run"}, {"pause", "pause"}, {"step-over", "next"},
+        {"step-into", "down"}, {"step-out", "up"}, {"stop", "stop"}, {"watch", "add"},
+        {"project-settings", "build"}, {"format-settings", "format"}, {"appearance", "build"},
+        {"restart-terminal", "terminal"}
+    };
+    setMenuIcon(item, icons.value(action, "emblem-system-symbolic"), pack, roles.value(action, "document"));
     g_menu_append_item(menu, item);
     g_object_unref(item);
 }
 
-void gMenuSubmenu(GMenu *menu, const char *label, GMenu *submenu, const char *icon) {
+void gMenuSubmenu(GMenu *menu, const char *label, GMenu *submenu, const char *icon, const QString &pack) {
     auto *item = g_menu_item_new_submenu(label, G_MENU_MODEL(submenu));
-    setMenuIcon(item, icon);
+    setMenuIcon(item, icon, pack, "folder-open");
     g_menu_append_item(menu, item);
     g_object_unref(item);
 }
@@ -95,7 +109,6 @@ Window::Window(GtkApplication *application, Builder &builder, Debugger &debugger
     gtk_window_set_title(GTK_WINDOW(window_), "Visual CPP2");
     gtk_window_set_default_size(GTK_WINDOW(window_), settings_.value("window/width", 1220).toInt(),
                                settings_.value("window/height", 800).toInt());
-    iconPack_ = settings_.value("appearance/iconPack", "System").toString();
     makeActions();
     makeLayout();
     applyAppearance();
@@ -167,6 +180,8 @@ Window::Window(GtkApplication *application, Builder &builder, Debugger &debugger
 }
 
 Window::~Window() {
+    if (!closing_) g_signal_handlers_disconnect_by_data(notebook_, this);
+    closing_ = true;
     g_source_remove(gitConflictPoll_);
     gitWorker_.request_stop();
     gitDiffWorker_.request_stop();
@@ -250,7 +265,8 @@ void Window::populateRecent(GMenu *menu, const char *key) {
         const QFileInfo info(path);
         if (projects ? !info.isDir() : !info.isFile()) continue;
         auto *item = g_menu_item_new(path.toUtf8().constData(), nullptr);
-        setMenuIcon(item, projects ? "folder-symbolic" : "text-x-generic-symbolic");
+        setMenuIcon(item, projects ? "folder-symbolic" : "text-x-generic-symbolic", iconPack_,
+                    projects ? "folder" : "document");
         g_menu_item_set_action_and_target(item, projects ? "win.recent-project" : "win.recent-file",
                                           "s", path.toUtf8().constData());
         g_menu_append_item(menu, item);
@@ -412,33 +428,29 @@ GtkWidget *Window::tool(const char *actionName, const char *text, const char *hi
     return widget;
 }
 
-void Window::makeLayout() {
-    auto *root = box(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_window_set_child(GTK_WINDOW(window_), root);
+void Window::updateMenuIcons() {
+    populateRecent(recentFiles_, "recent/files");
+    populateRecent(recentProjects_, "recent/projects");
     auto *menus = g_menu_new();
     auto bindMenu = [&](const char *title, std::initializer_list<std::pair<const char *, const char *>> items) {
         auto *menu = g_menu_new();
-        for (const auto &[text, id] : items) gMenuItem(menu, text, id);
+        for (const auto &[text, id] : items) gMenuItem(menu, text, id, iconPack_);
         g_menu_append_submenu(menus, title, G_MENU_MODEL(menu));
         g_object_unref(menu);
     };
     auto *file = g_menu_new();
-    gMenuItem(file, "New C++ File…", "new-file");
-    gMenuItem(file, "New Project…", "new-project");
-    gMenuItem(file, "New Form…", "new-form");
-    gMenuItem(file, "Open File…", "open-file");
-    gMenuItem(file, "Open Project Folder…", "open-project");
-    recentFiles_ = g_menu_new();
-    recentProjects_ = g_menu_new();
-    populateRecent(recentFiles_, "recent/files");
-    populateRecent(recentProjects_, "recent/projects");
-    gMenuSubmenu(file, "Recent Files", recentFiles_, "document-open-recent-symbolic");
-    gMenuSubmenu(file, "Recent Projects", recentProjects_, "folder-open-symbolic");
-    gMenuItem(file, "Save", "save");
-    gMenuItem(file, "Save As…", "save-as");
-    gMenuItem(file, "Save All", "save-all");
-    gMenuItem(file, "Close Tab", "close-file");
-    gMenuItem(file, "Exit", "quit");
+    gMenuItem(file, "New C++ File…", "new-file", iconPack_);
+    gMenuItem(file, "New Project…", "new-project", iconPack_);
+    gMenuItem(file, "New Form…", "new-form", iconPack_);
+    gMenuItem(file, "Open File…", "open-file", iconPack_);
+    gMenuItem(file, "Open Project Folder…", "open-project", iconPack_);
+    gMenuSubmenu(file, "Recent Files", recentFiles_, "document-open-recent-symbolic", iconPack_);
+    gMenuSubmenu(file, "Recent Projects", recentProjects_, "folder-open-symbolic", iconPack_);
+    gMenuItem(file, "Save", "save", iconPack_);
+    gMenuItem(file, "Save As…", "save-as", iconPack_);
+    gMenuItem(file, "Save All", "save-all", iconPack_);
+    gMenuItem(file, "Close Tab", "close-file", iconPack_);
+    gMenuItem(file, "Exit", "quit", iconPack_);
     g_menu_append_submenu(menus, "_File", G_MENU_MODEL(file));
     g_object_unref(file);
     bindMenu("_Edit", {{"Undo", "undo"}, {"Redo", "redo"}, {"Cut", "cut"}, {"Copy", "copy"}, {"Paste", "paste"},
@@ -454,9 +466,19 @@ void Window::makeLayout() {
     bindMenu("_Settings", {{"Project Settings…", "project-settings"}, {"Code Formatting…", "format-settings"}, {"Appearance…", "appearance"}, {"Toggle Syntax Highlighting", "highlight"},
         {"Restart Project Terminal", "restart-terminal"}});
     bindMenu("_Help", {{"About Visual CPP2", "about"}});
-    auto *menuBar = gtk_popover_menu_bar_new_from_model(G_MENU_MODEL(menus));
+    gtk_popover_menu_bar_set_menu_model(GTK_POPOVER_MENU_BAR(menuBar_), G_MENU_MODEL(menus));
     g_object_unref(menus);
-    showMenuIcons(menuBar);
+    showMenuIcons(menuBar_);
+}
+
+void Window::makeLayout() {
+    auto *root = box(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_window_set_child(GTK_WINDOW(window_), root);
+    recentFiles_ = g_menu_new();
+    recentProjects_ = g_menu_new();
+    menuBar_ = gtk_popover_menu_bar_new_from_model(nullptr);
+    auto *menuBar = menuBar_;
+    updateMenuIcons();
     for (auto *recent : {recentFiles_, recentProjects_}) {
         g_signal_connect_object(recent, "items-changed", G_CALLBACK(+[](GMenuModel *, int, int, int, GtkWidget *bar) {
             showMenuIcons(bar);
@@ -711,6 +733,7 @@ void Window::makeLayout() {
     gtk_widget_set_size_request(panels_[2].root, -1, 175);
 
     auto *status = box(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_add_css_class(status, "workbench-status");
     state_ = label("Ready");
     statusPosition_ = label("Ln —   Col —");
     statusFile_ = label("");

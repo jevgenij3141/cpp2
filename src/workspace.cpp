@@ -347,7 +347,7 @@ Editor *Window::openFile(const QString &file) {
     g_object_set_data(G_OBJECT(pointer->widget()), "bom", GINT_TO_POINTER(bom));
     g_object_set_data(G_OBJECT(pointer->widget()), "crlf", GINT_TO_POINTER(crlf));
     pointer->setHighlighting(lineHighlighting_);
-    pointer->setPascalPalette(projectValue("appearance/theme").toString() == "Pascal");
+    pointer->setTheme(projectValue("appearance/theme").toString());
     pointer->setLineNumbers(projectValue("appearance/lineNumbers", true).toBool());
     if (isCpp(path)) {
         pointer->setCompletion(&completion_);

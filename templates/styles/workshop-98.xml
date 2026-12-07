@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="visual-cpp2-workshop-98" name="Workshop 98" version="1.0" parent-scheme="Adwaita">
+  <author>Visual CPP2</author>
+  <style name="text" foreground="#24292c" background="#fcfaf2"/>
+  <style name="cursor" foreground="#24292c"/>
+  <style name="selection" foreground="#ffffff" background="#285d62"/>
+  <style name="current-line" background="#eeeee3"/>
+  <style name="line-numbers" foreground="#526068" background="#e9ebe3"/>
+  <style name="def:comment" foreground="#326034"/>
+  <style name="def:string" foreground="#943b31"/>
+  <style name="def:character" foreground="#943b31"/>
+  <style name="def:special-char" foreground="#754278"/>
+  <style name="def:statement" foreground="#244597" bold="true"/>
+  <style name="def:type" foreground="#244597"/>
+  <style name="def:keyword" foreground="#244597" bold="true"/>
+  <style name="def:constant" foreground="#795223"/>
+  <style name="def:boolean" foreground="#244597"/>
+  <style name="def:number" foreground="#795223"/>
+  <style name="def:decimal" foreground="#795223"/>
+  <style name="def:floating-point" foreground="#795223"/>
+  <style name="def:base-n-integer" foreground="#795223"/>
+  <style name="def:preprocessor" foreground="#754278"/>
+  <style name="def:function" foreground="#126473"/>
+  <style name="def:identifier" foreground="#126473"/>
+  <style name="html:tag" foreground="#244597" bold="true"/>
+  <style name="html:attrib-name" foreground="#126473"/>
+  <style name="html:attrib-value" foreground="#943b31"/>
+</style-scheme>

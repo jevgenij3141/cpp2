@@ -3,9 +3,10 @@
 #include "icons.h"
 
 namespace {
-constexpr const char *themes[]{"System", "Light", "Dark", "Classic", "XP", "Pascal", nullptr};
+constexpr const char *themes[]{"System", "Light", "Dark", "Classic", "XP", "Pascal", "Workshop 98", nullptr};
 
-constexpr const char *iconPacks[]{"System", "Crystal SVG", "Windows 95", "Windows 98", "Windows ME", nullptr};
+constexpr const char *iconPacks[]{"Theme Default", "System", "Crystal SVG", "Windows 95", "Windows 98", "Windows ME",
+                                 "Workshop 98", nullptr};
 
 #ifdef Q_OS_WIN
 constexpr const char *defaultEditorFont = "Consolas";
@@ -153,6 +154,67 @@ textview.code-editor text selection, textview.workbench-terminal text selection 
 paned > separator { background-color: #456596; }
 )";
 
+constexpr const char *workshopStyle = R"(
+window, window.background, menubar, notebook, notebook > header {
+    background: #d3d5d1;
+    color: #252e32;
+}
+menubar { border-bottom: 1px solid #838f90; box-shadow: inset 0 1px #f7f8f2; }
+.workbench-toolbar {
+    padding: 2px 3px;
+    background: #d9dcd6;
+    border: 1px solid;
+    border-color: #f7f8f2 #838f90 #838f90 #f7f8f2;
+}
+button, notebook tab, dropdown > button {
+    background: #d9dcd6;
+    color: #252e32;
+    border: 1px solid;
+    border-color: #f8faf2 #778587 #778587 #f8faf2;
+    box-shadow: none;
+}
+button:hover { background: #e8eee8; }
+button:active, button:checked, .project-rail > button:checked {
+    background: #b6c8c0;
+    border-color: #778587 #f8faf2 #f8faf2 #778587;
+}
+button:disabled { color: #5e686b; }
+notebook tab:checked {
+    background: #fcfaf2;
+    color: #143b43;
+    box-shadow: inset 0 2px #4e8d83;
+}
+popover > contents, .project-tree, .project-rail, list, entry {
+    background: #e9ebe3;
+    color: #252e32;
+}
+menubar > item:hover, popover modelbutton:hover, row:selected {
+    background: #285d62;
+    color: #ffffff;
+}
+textview.code-editor, textview.code-editor text {
+    background: #fcfaf2;
+    color: #24292c;
+    caret-color: #24292c;
+}
+textview.code-editor text selection {
+    background: #285d62;
+    color: #ffffff;
+}
+textview.workbench-terminal, textview.workbench-terminal text {
+    background: #eeeede;
+    color: #27393a;
+}
+.workbench-status {
+    background: #d9dcd6;
+    box-shadow: inset 0 1px #f7f8f2;
+    padding: 2px 3px;
+}
+paned > separator { background: #a4afaa; }
+scrollbar { background: #d8ded7; }
+scrollbar slider { background: #899a97; border-radius: 0; }
+)";
+
 QByteArray panelHeaderStyle(const QString &theme) {
     const char *start = "alpha(currentColor, 0.15)";
     const char *end = "alpha(currentColor, 0.04)";
@@ -167,6 +229,8 @@ QByteArray panelHeaderStyle(const QString &theme) {
         start = "#2156a4"; end = "#397dc3"; text = "#ffffff";
     } else if (theme == "Pascal") {
         start = "#264789"; end = "#111b46"; text = "#a6efff";
+    } else if (theme == "Workshop 98") {
+        start = "#254d55"; end = "#497974"; text = "#ffffff";
     }
     return QString(".classic-panel-header { background-image: linear-gradient(to right, %1, %2);"
                    " color: %3; }\n").arg(start, end, text).toUtf8();
@@ -200,20 +264,24 @@ void Window::applyAppearance() {
     if (theme == "Classic") css += classicStyle;
     if (theme == "XP") css += xpStyle;
     if (theme == "Pascal") css += pascalStyle;
+    if (theme == "Workshop 98") css += workshopStyle;
     css += treeStyle;
     css += panelHeaderStyle(theme);
     gtk_css_provider_load_from_string(appearanceStyle_, css.constData());
     const auto lineNumbers = projectValue("appearance/lineNumbers", true).toBool();
     for (const auto &editor : editors_) {
         editor->setLineNumbers(lineNumbers);
-        editor->setPascalPalette(theme == "Pascal");
+        editor->setTheme(theme);
     }
-    const auto pack = projectValue("appearance/iconPack", "System").toString();
+    const auto choice = projectValue("appearance/iconPack", "Theme Default").toString();
+    const auto pack = choice == "Theme Default" ? (theme == "Workshop 98" ? theme : QStringLiteral("System")) : choice;
     if (iconPack_ != pack) {
+        const bool updateMenus = iconPack_ == "Workshop 98" || pack == "Workshop 98";
         iconPack_ = pack;
         icons::refresh(window_, iconPack_);
         for (const auto &panel : panels_)
             if (panel.floating) icons::refresh(panel.floating, iconPack_);
+        if (updateMenus) updateMenuIcons();
     }
 }
 
@@ -231,14 +299,22 @@ void Window::appearanceSettings() {
     append(form, label("Theme"));
     append(form, GTK_WIDGET(theme));
     auto *pack = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(iconPacks));
+    const auto savedPack = projectValue("appearance/iconPack", "Theme Default").toString();
     for (guint i = 0; iconPacks[i]; ++i) {
-        if (iconPack_ == QLatin1String(iconPacks[i])) {
+        if (savedPack == QLatin1String(iconPacks[i])) {
             gtk_drop_down_set_selected(pack, i);
             break;
         }
     }
     append(form, label("Icon set"));
     append(form, GTK_WIDGET(pack));
+    g_signal_connect_object(theme, "notify::selected", G_CALLBACK(+[](GtkDropDown *theme, GParamSpec *, GtkDropDown *pack) {
+        auto *choice = gtk_drop_down_get_selected_item(theme);
+        auto *icons = gtk_drop_down_get_selected_item(pack);
+        if (choice && icons && g_str_equal(gtk_string_object_get_string(GTK_STRING_OBJECT(choice)), "Workshop 98") &&
+            g_str_equal(gtk_string_object_get_string(GTK_STRING_OBJECT(icons)), "System"))
+            gtk_drop_down_set_selected(pack, 0);
+    }), pack, G_CONNECT_DEFAULT);
 
     PangoFontFamily **installedFonts = nullptr;
     int fontCount = 0;

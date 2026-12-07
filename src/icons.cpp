@@ -34,6 +34,7 @@ Palette palette(const QString &pack) {
     if (pack == "Windows 95") return {0x24272c, 0x2959a0, 0xe2b44d, 0xf8f6e9, 0x3b8c58, false, false};
     if (pack == "Windows 98") return {0x263252, 0x377dc4, 0xf1bf59, 0xf5f8ff, 0x46a45b, true, false};
     if (pack == "Windows ME") return {0x21475b, 0x329cae, 0xffca60, 0xf0fbff, 0x3aab7f, true, true};
+    if (pack == "Workshop 98") return {0x26373d, 0x367787, 0xe7ae52, 0xfcfaf2, 0x58864a, false, false};
     return {0x303c61, 0x447ec3, 0xf1bc59, 0xf5f8ff, 0x4a9c6d, true, true};
 }
 
@@ -217,7 +218,7 @@ GdkTexture *makeTexture(const QString &role, const QString &pack, int size) {
     auto *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,size,size);
     auto *cr = cairo_create(surface);
     cairo_scale(cr,size/24.0,size/24.0);
-    cairo_set_antialias(cr,pack == "Windows 95" ? CAIRO_ANTIALIAS_NONE : CAIRO_ANTIALIAS_DEFAULT);
+    cairo_set_antialias(cr,pack == "Windows 95" || pack == "Workshop 98" ? CAIRO_ANTIALIAS_NONE : CAIRO_ANTIALIAS_DEFAULT);
     Drawing(cr,palette(pack)).draw(role);
     cairo_destroy(cr);
     cairo_surface_flush(surface);
@@ -241,6 +242,15 @@ void update(GtkImage *image, const QString &role, const QString &pack) {
 }
 
 namespace icons {
+GIcon *menuIcon(const QString &role, const QString &pack) {
+    auto *texture = makeTexture(role, pack, 16);
+    auto *bytes = gdk_texture_save_to_png_bytes(texture);
+    auto *icon = g_bytes_icon_new(bytes);
+    g_bytes_unref(bytes);
+    g_object_unref(texture);
+    return icon;
+}
+
 GtkWidget *image(const QString &role, const QString &pack, int size) {
     auto *widget = gtk_image_new();
     gtk_image_set_pixel_size(GTK_IMAGE(widget),size);

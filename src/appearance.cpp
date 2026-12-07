@@ -7,6 +7,12 @@ constexpr const char *themes[]{"System", "Light", "Dark", "Classic", "XP", "Pasc
 
 constexpr const char *iconPacks[]{"System", "Crystal SVG", "Windows 95", "Windows 98", "Windows ME", nullptr};
 
+#ifdef Q_OS_WIN
+constexpr const char *defaultEditorFont = "Consolas";
+#else
+constexpr const char *defaultEditorFont = "";
+#endif
+
 constexpr const char *treeStyle = R"(
 .form-canvas { background-color: alpha(currentColor, 0.06); }
 .form-control { outline: 1px dashed alpha(currentColor, 0.30); outline-offset: -1px; }
@@ -171,7 +177,12 @@ void Window::applyAppearance() {
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
     const int size = qBound(8, projectValue("appearance/editorFontSize", 11).toInt(), 28);
-    auto css = QString("textview.code-editor { font-size: %1pt; }\n").arg(size).toUtf8();
+    auto family = projectValue("appearance/editorFontFamily").toString();
+    if (family.isEmpty()) family = QString::fromLatin1(defaultEditorFont);
+    family.remove(QChar::Null);
+    family.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', ' ').replace('\r', ' ').replace('\f', ' ');
+    const auto fontFamilies = family.isEmpty() ? QStringLiteral("monospace") : QString("\"%1\", monospace").arg(family);
+    auto css = QString("textview.code-editor { font-family: %1; font-size: %2pt; }\n").arg(fontFamilies).arg(size).toUtf8();
     if (theme == "Classic") css += classicStyle;
     if (theme == "XP") css += xpStyle;
     if (theme == "Pascal") css += pascalStyle;
@@ -214,6 +225,27 @@ void Window::appearanceSettings() {
     }
     append(form, label("Icon set"));
     append(form, GTK_WIDGET(pack));
+
+    PangoFontFamily **installedFonts = nullptr;
+    int fontCount = 0;
+    pango_context_list_families(gtk_widget_get_pango_context(window_), &installedFonts, &fontCount);
+    QStringList families;
+    for (int i = 0; i < fontCount; ++i)
+        families.append(QString::fromUtf8(pango_font_family_get_name(installedFonts[i])));
+    g_free(installedFonts);
+    families.sort(Qt::CaseInsensitive);
+    auto *fontList = gtk_string_list_new(nullptr);
+    gtk_string_list_append(fontList, "Default");
+    for (const auto &family : families) gtk_string_list_append(fontList, family.toUtf8().constData());
+    auto *fontName = gtk_property_expression_new(GTK_TYPE_STRING_OBJECT, nullptr, "string");
+    auto *family = GTK_DROP_DOWN(gtk_drop_down_new(G_LIST_MODEL(fontList), fontName));
+    gtk_drop_down_set_enable_search(family, TRUE);
+    const auto savedFamily = projectValue("appearance/editorFontFamily").toString();
+    gtk_drop_down_set_selected(family, guint(families.indexOf(savedFamily) + 1));
+    gtk_accessible_update_property(GTK_ACCESSIBLE(family), GTK_ACCESSIBLE_PROPERTY_LABEL, "Editor font family", -1);
+    append(form, label("Editor font family"));
+    append(form, GTK_WIDGET(family));
+
     append(form, label("Editor font size (pt)"));
     auto *font = GTK_SPIN_BUTTON(gtk_spin_button_new_with_range(8, 28, 1));
     gtk_spin_button_set_value(font, projectValue("appearance/editorFontSize", 11).toInt());
@@ -222,13 +254,17 @@ void Window::appearanceSettings() {
     gtk_check_button_set_active(numbers, projectValue("appearance/lineNumbers", true).toBool());
     append(form, GTK_WIDGET(numbers));
     modal(GTK_WINDOW(window_), "Appearance", form, {{"_Cancel", GTK_RESPONSE_CANCEL}, {"_Apply", GTK_RESPONSE_ACCEPT}},
-        [this, theme, pack, font, numbers](int response) {
+        [this, theme, pack, family, font, numbers](int response) {
             if (response != GTK_RESPONSE_ACCEPT) return;
             const auto index = gtk_drop_down_get_selected(theme);
             if (index < G_N_ELEMENTS(themes) - 1) setProjectValue("appearance/theme", QString::fromLatin1(themes[index]));
             const auto selectedPack = gtk_drop_down_get_selected(pack);
             if (selectedPack < G_N_ELEMENTS(iconPacks) - 1)
                 setProjectValue("appearance/iconPack", QString::fromLatin1(iconPacks[selectedPack]));
+            const auto selectedFamily = gtk_drop_down_get_selected(family);
+            auto *selectedFont = gtk_drop_down_get_selected_item(family);
+            setProjectValue("appearance/editorFontFamily", selectedFamily && selectedFont
+                ? QString::fromUtf8(gtk_string_object_get_string(GTK_STRING_OBJECT(selectedFont))) : QString{});
             setProjectValue("appearance/editorFontSize", gtk_spin_button_get_value_as_int(font));
             setProjectValue("appearance/lineNumbers", gtk_check_button_get_active(numbers) != FALSE);
             applyAppearance();
